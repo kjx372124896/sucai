@@ -37,10 +37,12 @@ export function Field({
 export function Badge({
   tone = 'neutral',
   className,
+  testId,
   children
 }: {
   tone?: 'neutral' | 'primary' | 'success' | 'warning' | 'danger'
   className?: string
+  testId?: string
   children: ReactNode
 }): React.JSX.Element {
   const TONES: Record<string, string> = {
@@ -52,6 +54,7 @@ export function Badge({
   }
   return (
     <span
+      data-testid={testId}
       className={cn(
         'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4 whitespace-nowrap',
         TONES[tone],

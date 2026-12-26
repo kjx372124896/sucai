@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { PublicProviderConfig } from '@shared/contracts'
 import type { PublicSettings } from '@shared/ipc-contract'
 import { getBridge, ipcErrorMessage } from '../lib/bridge'
 
@@ -32,10 +33,13 @@ export const useSettingsStore = create<SettingsStoreState>((set) => ({
   }
 }))
 
-export function selectTextProviders(s: SettingsStoreState): PublicSettings['providers'] {
-  return s.settings.providers.filter((p) => p.kind === 'text')
+export type PublicTextProvider = Extract<PublicProviderConfig, { kind: 'text' }>
+export type PublicImageProvider = Extract<PublicProviderConfig, { kind: 'image' }>
+
+export function selectTextProviders(s: SettingsStoreState): PublicTextProvider[] {
+  return s.settings.providers.filter((p): p is PublicTextProvider => p.kind === 'text')
 }
 
-export function selectImageProviders(s: SettingsStoreState): PublicSettings['providers'] {
-  return s.settings.providers.filter((p) => p.kind === 'image')
+export function selectImageProviders(s: SettingsStoreState): PublicImageProvider[] {
+  return s.settings.providers.filter((p): p is PublicImageProvider => p.kind === 'image')
 }
