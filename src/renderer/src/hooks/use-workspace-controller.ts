@@ -1,20 +1,33 @@
 import { useEffect, useRef } from 'react'
 import type { StoreApi } from 'zustand/vanilla'
 import {
+  GIF_FRAME_DURATIONS_MS,
+  GIF_OUTPUT_LONG_EDGES,
+  canOpenCompositor,
+  defaultSlotTransforms,
   invalidateGif,
   moveSelectedTile,
   nextTileSelection,
-  defaultSlotTransforms,
   type BuyerShowGroup,
   type BuyerShowTile,
+  type GifFrameDurationMs,
+  type GifOutputLongEdge,
   type MediaAsset,
   type ProjectState,
-  type PromptDraft
+  type PromptDraft,
+  type SlotTransform
 } from '@shared/contracts'
 import type { TaskUpdate, WorkbenchApi } from '@shared/ipc-contract'
 import { getBridge, ipcErrorMessage } from '../lib/bridge'
 import { mediaUrl } from '../lib/media'
+import {
+  blobToRgbaFrames,
+  buildGifFramesFromState,
+  encodeFramesInWorker,
+  saveGifToProject
+} from '../services/gif-export'
 import { splitImageToTiles } from '../services/image-split'
+import { loadImageBitmap } from '../lib/composite-renderer'
 import { getProjectStore, type ProjectStoreState } from '../stores/project-store'
 import { useSettingsStore } from '../stores/settings-store'
 
@@ -30,6 +43,26 @@ export type WorkspaceControllerOptions = {
   subscribeTaskUpdates?: (cb: (update: TaskUpdate) => void) => () => void
   /** 项目未显式选择供应商时的默认值（来自设置） */
   getDefaults?: () => { defaultTextProviderId?: string; defaultImageProviderId?: string }
+  /** GIF 编码依赖（默认实现见文件底部 useWorkspaceController） */
+  renderGifFrames?: (input: {
+    state: ProjectState
+  }) => Promise<{ width: number; height: number; frames: Blob[] }>
+  blobsToRgba?: (blobs: Blob[], width: number, height: number) => Promise<Uint8Array[]>
+  encodeGifBytes?: (input: {
+    width: number
+    height: number
+    delayMs: number
+    frames: Uint8Array[]
+    signal?: AbortSignal
+  }) => Promise<Uint8Array>
+  saveGif?: (input: {
+    projectId: string
+    bytes: Uint8Array
+    width: number
+    height: number
+    frameDurationMs: GifFrameDurationMs
+  }) => Promise<MediaAsset>
+  onGifProgress?: (progress: { done: number; total: number } | null) => void
 }
 
 export type WorkspaceController = {
@@ -42,10 +75,16 @@ export type WorkspaceController = {
   toggleTile(groupIndex: number, tileIndex: number): { ok: boolean; error?: string }
   moveTile(groupIndex: number, from: number, to: number): void
   updatePrompt(index: number, patch: Partial<Pick<PromptDraft, 'scene' | 'person' | 'text'>>): void
+  updateSlotTransform(groupIndex: GroupIndex, slotIndex: 0 | 1 | 2, transform: SlotTransform): void
+  setGifFrameDuration(ms: GifFrameDurationMs): void
+  setGifOutputLongEdge(px: GifOutputLongEdge): void
+  encodeGif(): Promise<void>
+  cancelGif(): Promise<void>
   dispose(): void
 }
 
 type RunHandle = { taskId: string; cancelled: boolean }
+type GifRun = { aborter: AbortController; cancelled: boolean }
 
 function defaultMakeTaskId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -83,6 +122,7 @@ export function createWorkspaceController(
 
   let disposed = false
   let promptRun: RunHandle | null = null
+  let gifRun: GifRun | null = null
   const groupRuns = new Map<GroupIndex, RunHandle>()
 
   const unsubscribe = options.subscribeTaskUpdates?.((update) => {
@@ -460,10 +500,205 @@ export function createWorkspaceController(
     }))
   }
 
+  function updateSlotTransform(
+    groupIndex: GroupIndex,
+    slotIndex: 0 | 1 | 2,
+    transform: SlotTransform
+  ): void {
+    const project = store.getState().currentProject
+    if (!project || groupIndex < 0 || groupIndex > 2) return
+    const group = project.groups[groupIndex]
+    if (!group) return
+    const current = group.transforms[slotIndex]
+    const scale = Number.isFinite(transform.scale) ? Math.min(4, Math.max(1, transform.scale)) : 1
+    const next: SlotTransform = {
+      offsetX: Number.isFinite(transform.offsetX) ? transform.offsetX : 0,
+      offsetY: Number.isFinite(transform.offsetY) ? transform.offsetY : 0,
+      scale
+    }
+    if (
+      current &&
+      current.offsetX === next.offsetX &&
+      current.offsetY === next.offsetY &&
+      current.scale === next.scale
+    ) {
+      return
+    }
+    updateProject(project.id, (p) => {
+      const transforms = [...p.groups[groupIndex].transforms] as BuyerShowGroup['transforms']
+      transforms[slotIndex] = next
+      return invalidateGif({
+        ...p,
+        groups: replaceGroup(p, groupIndex, { ...p.groups[groupIndex], transforms })
+      })
+    })
+  }
+
+  function setGifFrameDuration(ms: GifFrameDurationMs): void {
+    if (!(GIF_FRAME_DURATIONS_MS as readonly number[]).includes(ms)) return
+    const project = store.getState().currentProject
+    if (!project || project.gif.frameDurationMs === ms) return
+    updateProject(
+      project.id,
+      (p) => invalidateGif({ ...p, gif: { ...p.gif, frameDurationMs: ms } }),
+      true
+    )
+  }
+
+  function setGifOutputLongEdge(px: GifOutputLongEdge): void {
+    if (!(GIF_OUTPUT_LONG_EDGES as readonly number[]).includes(px)) return
+    const project = store.getState().currentProject
+    if (!project || project.gif.outputLongEdge === px) return
+    updateProject(
+      project.id,
+      (p) => invalidateGif({ ...p, gif: { ...p.gif, outputLongEdge: px } }),
+      true
+    )
+  }
+
+  async function encodeGif(): Promise<void> {
+    const project = store.getState().currentProject
+    if (!project || gifRun) return
+    const projectId = project.id
+    const frameDurationMs = project.gif.frameDurationMs
+    const outputLongEdge = project.gif.outputLongEdge
+
+    const check = canOpenCompositor(project)
+    if (!check.ok) {
+      updateProject(
+        projectId,
+        (p) => ({
+          ...p,
+          gif: { ...p.gif, status: 'failed', error: check.reason ?? '尚未满足合成条件' }
+        }),
+        true
+      )
+      return
+    }
+    if (!options.renderGifFrames) {
+      updateProject(
+        projectId,
+        (p) => ({ ...p, gif: { ...p.gif, status: 'failed', error: 'GIF 编码组件未初始化' } }),
+        true
+      )
+      return
+    }
+
+    const run: GifRun = { aborter: new AbortController(), cancelled: false }
+    gifRun = run
+    updateProject(
+      projectId,
+      (p) => ({
+        ...p,
+        gif: {
+          ...p.gif,
+          status: 'encoding',
+          stale: false,
+          error: undefined,
+          frameDurationMs,
+          outputLongEdge
+        }
+      }),
+      true
+    )
+    options.onGifProgress?.({ done: 0, total: 3 })
+
+    try {
+      const built = await options.renderGifFrames({ state: project })
+      if (run.cancelled || !isActive(projectId)) return
+      options.onGifProgress?.({ done: 1, total: 3 })
+
+      const rgba = options.blobsToRgba
+        ? await options.blobsToRgba(built.frames, built.width, built.height)
+        : []
+      if (run.cancelled || !isActive(projectId)) return
+      if (!options.encodeGifBytes || rgba.length !== 3) {
+        throw new Error('GIF 帧数据不完整，请重新合成')
+      }
+      options.onGifProgress?.({ done: 2, total: 3 })
+
+      const bytes = await options.encodeGifBytes({
+        width: built.width,
+        height: built.height,
+        delayMs: frameDurationMs,
+        frames: rgba,
+        signal: run.aborter.signal
+      })
+      if (run.cancelled || !isActive(projectId)) return
+      if (!options.saveGif) throw new Error('GIF 保存组件未初始化')
+      options.onGifProgress?.({ done: 3, total: 3 })
+
+      const file = await options.saveGif({
+        projectId,
+        bytes,
+        width: built.width,
+        height: built.height,
+        frameDurationMs
+      })
+      if (run.cancelled || !isActive(projectId)) return
+
+      updateProject(
+        projectId,
+        (p) => ({
+          ...p,
+          gif: {
+            status: 'ready',
+            file,
+            width: file.width,
+            height: file.height,
+            bytes: file.bytes,
+            frameDurationMs,
+            outputLongEdge,
+            stale: false
+          }
+        }),
+        true
+      )
+    } catch (err) {
+      if (run.cancelled || !isActive(projectId)) return
+      const cancelled = err instanceof Error && err.message === '已取消'
+      updateProject(
+        projectId,
+        (p) => ({
+          ...p,
+          gif: { ...p.gif, status: 'failed', error: cancelled ? '已取消' : ipcErrorMessage(err) }
+        }),
+        true
+      )
+    } finally {
+      if (gifRun === run) gifRun = null
+      options.onGifProgress?.(null)
+    }
+  }
+
+  async function cancelGif(): Promise<void> {
+    const run = gifRun
+    const project = store.getState().currentProject
+    if (!run || !project) return
+    run.cancelled = true
+    gifRun = null
+    run.aborter.abort()
+    options.onGifProgress?.(null)
+    updateProject(
+      project.id,
+      (p) =>
+        p.gif.status === 'encoding'
+          ? { ...p, gif: { ...p.gif, status: 'failed', error: '已取消' } }
+          : p,
+      true
+    )
+  }
+
   function dispose(): void {
     if (disposed) return
     disposed = true
     unsubscribe?.()
+    if (gifRun) {
+      gifRun.cancelled = true
+      gifRun.aborter.abort()
+      gifRun = null
+      options.onGifProgress?.(null)
+    }
     if (promptRun) {
       const run = promptRun
       promptRun = null
@@ -487,13 +722,24 @@ export function createWorkspaceController(
     toggleTile,
     moveTile,
     updatePrompt,
+    updateSlotTransform,
+    setGifFrameDuration,
+    setGifOutputLongEdge,
+    encodeGif,
+    cancelGif,
     dispose
   }
 }
 
 /** React 钩子：在 Workspace 生命周期内创建唯一控制器，卸载时释放订阅并取消进行中的任务。 */
-export function useWorkspaceController(): WorkspaceController {
+export function useWorkspaceController(
+  hooks: {
+    onGifProgress?: (progress: { done: number; total: number } | null) => void
+  } = {}
+): WorkspaceController {
   const ref = useRef<WorkspaceController | null>(null)
+  const progressRef = useRef(hooks.onGifProgress)
+  progressRef.current = hooks.onGifProgress
   if (!ref.current) {
     ref.current = createWorkspaceController({
       bridge: getBridge(),
@@ -516,6 +762,28 @@ export function useWorkspaceController(): WorkspaceController {
         return tiles
       },
       subscribeTaskUpdates: (cb) => getBridge().onTaskUpdate(cb),
+      renderGifFrames: ({ state }) =>
+        buildGifFramesFromState(
+          { state, loadBitmap: (url) => loadImageBitmap(url) as Promise<CanvasImageSource> },
+          { mediaUrl }
+        ),
+      blobsToRgba: (blobs, width, height) => blobToRgbaFrames(blobs, width, height),
+      encodeGifBytes: (input) =>
+        encodeFramesInWorker({
+          width: input.width,
+          height: input.height,
+          delayMs: input.delayMs,
+          frames: input.frames,
+          signal: input.signal,
+          onProgress: (done) => {
+            if (ref.current) {
+              // 进度以帧为单位（0 → 3），由 worker 消息上报
+              void done
+            }
+          }
+        }),
+      saveGif: (input) => saveGifToProject(input),
+      onGifProgress: (progress) => progressRef.current?.(progress),
       getDefaults: () => {
         const s = useSettingsStore.getState().settings
         return {

@@ -6,6 +6,7 @@ import {
   type ProjectState
 } from '@shared/contracts'
 import type { GenerateImageRequest, TaskUpdate, WorkbenchApi } from '@shared/ipc-contract'
+import { createDefaultMasks } from '@shared/geometry'
 import { createProjectStore } from '../stores/project-store'
 import { createWorkspaceController } from './use-workspace-controller'
 
@@ -60,6 +61,39 @@ function setup(initial?: ProjectState) {
     result: MediaAsset
   }) => Promise<Array<{ index: 0 | 1 | 2 | 3; media: MediaAsset }>> = async ({ result }) =>
     [0, 1, 2, 3].map((n) => ({ index: n as 0 | 1 | 2 | 3, media: asset(`${result.id}-tile${n}`) }))
+  const gifProgress: Array<{ done: number; total: number } | null> = []
+  let renderGifFramesImpl = async (_input: { state: ProjectState }) => ({
+    width: 100,
+    height: 50,
+    frames: [new Blob(['a']), new Blob(['b']), new Blob(['c'])]
+  })
+  let blobsToRgbaImpl = async (_blobs: Blob[], _w: number, _h: number) => [
+    new Uint8Array(4),
+    new Uint8Array(4),
+    new Uint8Array(4)
+  ]
+  let encodeGifBytesImpl = async (_input: {
+    width: number
+    height: number
+    delayMs: number
+    frames: Uint8Array[]
+    signal?: AbortSignal
+  }): Promise<Uint8Array> => new Uint8Array([0x47, 0x49, 0x46, 0x38])
+  let saveGifImpl = async (input: {
+    projectId: string
+    bytes: Uint8Array
+    width: number
+    height: number
+    frameDurationMs: number
+  }): Promise<MediaAsset> => ({
+    id: 'gif-1',
+    path: 'exports/gif-1.gif',
+    name: 'gif-1.gif',
+    mimeType: 'image/gif',
+    width: input.width,
+    height: input.height,
+    bytes: input.bytes.length
+  })
   const listeners = new Set<(u: TaskUpdate) => void>()
   const emit = (u: TaskUpdate): void => listeners.forEach((l) => l(u))
 
@@ -109,7 +143,12 @@ function setup(initial?: ProjectState) {
     subscribeTaskUpdates: (cb) => {
       listeners.add(cb)
       return () => listeners.delete(cb)
-    }
+    },
+    renderGifFrames: (input) => renderGifFramesImpl(input),
+    blobsToRgba: (blobs, w, h) => blobsToRgbaImpl(blobs, w, h),
+    encodeGifBytes: (input) => encodeGifBytesImpl(input),
+    saveGif: (input) => saveGifImpl(input as never),
+    onGifProgress: (p) => gifProgress.push(p)
   })
 
   return {
@@ -129,6 +168,19 @@ function setup(initial?: ProjectState) {
     },
     setSplit(impl: typeof splitImpl) {
       splitImpl = impl
+    },
+    gifProgress,
+    setRenderGifFrames(impl: typeof renderGifFramesImpl) {
+      renderGifFramesImpl = impl
+    },
+    setBlobsToRgba(impl: typeof blobsToRgbaImpl) {
+      blobsToRgbaImpl = impl
+    },
+    setEncodeGifBytes(impl: typeof encodeGifBytesImpl) {
+      encodeGifBytesImpl = impl
+    },
+    setSaveGif(impl: typeof saveGifImpl) {
+      saveGifImpl = impl
     }
   }
 }
@@ -457,5 +509,199 @@ describe('workspace controller: tile selection & gif invalidation', () => {
     p = t.store.getState().currentProject!
     // 已失败的组 0 不被迟到错误覆盖
     expect(p.groups[0].error).toBe('上游断开')
+  })
+})
+
+function composableState(id = 'p1'): ProjectState {
+  const s = projectWithPrompts(id)
+  const masks = createDefaultMasks().map((m) => ({ ...m }))
+  s.templates = s.templates.map((t, i) => ({
+    ...t,
+    media: asset(`tpl${i}`),
+    masks: masks.map((m) => ({ ...m })),
+    masksConfigured: true
+  })) as ProjectState['templates']
+  s.gif = { ...s.gif, outputLongEdge: 1440, frameDurationMs: 1000 }
+  s.groups = s.groups.map((g, i) => ({
+    ...g,
+    status: 'ready' as const,
+    result: asset(`r-${i}`),
+    tiles: [0, 1, 2, 3].map((n) => ({
+      index: n as 0 | 1 | 2 | 3,
+      media: asset(`${id}-g${i}-t${n}`)
+    })),
+    selected: [0, 1, 2]
+  })) as ProjectState['groups']
+  return s
+}
+
+describe('workspace controller: slot transforms & gif settings', () => {
+  it('updateSlotTransform writes the transform, clamps scale, and marks an existing gif stale', async () => {
+    const t = setup(composableState())
+    await openProject(t.store)
+    t.store.getState().updateState((p) => ({
+      ...p,
+      gif: { ...p.gif, status: 'ready', file: asset('gif', 'exports/a.gif'), stale: false }
+    }))
+    t.controller.updateSlotTransform(0, 1, { offsetX: 0.2, offsetY: -0.1, scale: 2.5 })
+    let p = t.store.getState().currentProject!
+    expect(p.groups[0].transforms[1]).toEqual({ offsetX: 0.2, offsetY: -0.1, scale: 2.5 })
+    expect(p.groups[0].transforms[0]).toEqual({ offsetX: 0, offsetY: 0, scale: 1 })
+    expect(p.groups[1].transforms[1]).toEqual({ offsetX: 0, offsetY: 0, scale: 1 })
+    expect(p.gif.stale).toBe(true)
+
+    t.controller.updateSlotTransform(0, 1, { offsetX: 0, offsetY: 0, scale: 9 })
+    p = t.store.getState().currentProject!
+    expect(p.groups[0].transforms[1].scale).toBe(4)
+    t.controller.updateSlotTransform(0, 1, { offsetX: 0, offsetY: 0, scale: 0.1 })
+    expect(t.store.getState().currentProject!.groups[0].transforms[1].scale).toBe(1)
+  })
+
+  it('setGifFrameDuration / setGifOutputLongEdge update settings, ignore invalid values, and invalidate gif', async () => {
+    const t = setup(composableState())
+    await openProject(t.store)
+    t.store.getState().updateState((p) => ({
+      ...p,
+      gif: { ...p.gif, status: 'ready', file: asset('gif', 'exports/a.gif'), stale: false }
+    }))
+    t.controller.setGifFrameDuration(3000)
+    let p = t.store.getState().currentProject!
+    expect(p.gif.frameDurationMs).toBe(3000)
+    expect(p.gif.stale).toBe(true)
+
+    // 重置 stale 后测试输出长边
+    t.store.getState().updateState((s) => ({ ...s, gif: { ...s.gif, stale: false } }))
+    t.controller.setGifOutputLongEdge(1600)
+    p = t.store.getState().currentProject!
+    expect(p.gif.outputLongEdge).toBe(1600)
+    expect(p.gif.stale).toBe(true)
+
+    // 非法值被忽略
+    t.controller.setGifFrameDuration(1500 as never)
+    t.controller.setGifOutputLongEdge(999 as never)
+    p = t.store.getState().currentProject!
+    expect(p.gif.frameDurationMs).toBe(3000)
+    expect(p.gif.outputLongEdge).toBe(1600)
+  })
+})
+
+describe('workspace controller: encodeGif / cancelGif', () => {
+  it('encodes frames, saves the gif and sets ready state with output metadata', async () => {
+    const t = setup(composableState())
+    await openProject(t.store)
+    const order: string[] = []
+    t.setRenderGifFrames(async (input) => {
+      order.push(`render:${input.state.gif.outputLongEdge}`)
+      return {
+        width: 1440,
+        height: 720,
+        frames: [new Blob(['1']), new Blob(['2']), new Blob(['3'])]
+      }
+    })
+    t.setBlobsToRgba(async () => {
+      order.push('rgba')
+      return [new Uint8Array(4), new Uint8Array(4), new Uint8Array(4)]
+    })
+    t.setEncodeGifBytes(async (input) => {
+      order.push(`encode:${input.width}x${input.height}:${input.delayMs}:${input.frames.length}`)
+      return new Uint8Array([0x47, 0x49, 0x46])
+    })
+
+    await t.controller.encodeGif()
+    const p = t.store.getState().currentProject!
+    expect(order).toEqual(['render:1440', 'rgba', 'encode:1440x720:1000:3'])
+    expect(p.gif).toMatchObject({
+      status: 'ready',
+      width: 1440,
+      height: 720,
+      bytes: 3,
+      frameDurationMs: 1000,
+      outputLongEdge: 1440,
+      stale: false
+    })
+    expect(p.gif.file?.path).toBe('exports/gif-1.gif')
+    expect(p.gif.error).toBeUndefined()
+    expect(t.gifProgress).toContainEqual({ done: 0, total: 3 })
+    expect(t.gifProgress[t.gifProgress.length - 1]).toBeNull()
+  })
+
+  it('fails with a readable error when encoding fails and keeps compositor state', async () => {
+    const t = setup(composableState())
+    await openProject(t.store)
+    t.setEncodeGifBytes(async () => {
+      throw new Error('GIF 编码线程异常')
+    })
+    await t.controller.encodeGif()
+    const p = t.store.getState().currentProject!
+    expect(p.gif.status).toBe('failed')
+    expect(p.gif.error).toBe('GIF 编码线程异常')
+    expect(p.groups.every((g) => g.status === 'ready')).toBe(true)
+  })
+
+  it('fails without rendering when preconditions are not met (e.g. aspect mismatch)', async () => {
+    const state = composableState()
+    state.templates[1] = {
+      ...state.templates[1],
+      media: { ...state.templates[1].media!, width: 100, height: 300 }
+    }
+    const t = setup(state)
+    await openProject(t.store)
+    t.setRenderGifFrames(async () => {
+      throw new Error('模板宽高比不一致')
+    })
+    await t.controller.encodeGif()
+    const p = t.store.getState().currentProject!
+    expect(p.gif.status).toBe('failed')
+    expect(p.gif.error).toBeTruthy()
+  })
+
+  it('cancelGif aborts encoding, marks failed 已取消, and ignores late results', async () => {
+    const t = setup(composableState())
+    await openProject(t.store)
+    let release!: (v: Uint8Array) => void
+    let aborted = false
+    t.setEncodeGifBytes(
+      (input) =>
+        new Promise<Uint8Array>((resolve) => {
+          release = resolve
+          input.signal?.addEventListener('abort', () => {
+            aborted = true
+          })
+        })
+    )
+    const running = t.controller.encodeGif()
+    await tick(5)
+    expect(t.store.getState().currentProject!.gif.status).toBe('encoding')
+    await t.controller.cancelGif()
+    expect(aborted).toBe(true)
+    expect(t.store.getState().currentProject!.gif).toMatchObject({
+      status: 'failed',
+      error: '已取消'
+    })
+    release(new Uint8Array([1, 2, 3]))
+    await running
+    await tick(5)
+    expect(t.store.getState().currentProject!.gif.status).toBe('failed')
+    expect(t.store.getState().currentProject!.gif.file).toBeUndefined()
+  })
+
+  it('does not write gif results after switching project while encoding', async () => {
+    const t = setup(composableState())
+    await openProject(t.store)
+    let release!: (v: Uint8Array) => void
+    t.setEncodeGifBytes(
+      () =>
+        new Promise<Uint8Array>((resolve) => {
+          release = resolve
+        })
+    )
+    const running = t.controller.encodeGif()
+    await tick(5)
+    await t.store.getState().closeProject()
+    release(new Uint8Array([1, 2, 3]))
+    await running
+    await tick(5)
+    expect(t.store.getState().currentProject).toBeNull()
+    expect(t.projects.get('p1')?.gif.status).not.toBe('ready')
   })
 })

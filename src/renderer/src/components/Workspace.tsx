@@ -9,6 +9,7 @@ import { useWorkspaceController } from '../hooks/use-workspace-controller'
 import { getBridge, ipcErrorMessage } from '../lib/bridge'
 import { getProjectStore, useProjectStore } from '../stores/project-store'
 import { TopBar } from './TopBar'
+import { Compositor } from './workspace/Compositor'
 import { GroupsPanel } from './workspace/GroupsPanel'
 import { LeftPanel } from './workspace/LeftPanel'
 import { MaskEditor } from './workspace/MaskEditor'
@@ -20,7 +21,10 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
   const project = useProjectStore((s) => s.currentProject)
   const [maskEditorIndex, setMaskEditorIndex] = useState<0 | 1 | 2 | null>(null)
   const [selectionError, setSelectionError] = useState<string>()
-  const controller = useWorkspaceController()
+  const [gifProgress, setGifProgress] = useState<number | null>(null)
+  const controller = useWorkspaceController({
+    onGifProgress: (p) => setGifProgress(p ? p.done / p.total : null)
+  })
 
   const updateProject = useCallback(
     (updater: (p: ProjectState) => ProjectState, immediate = false): void => {
@@ -162,12 +166,17 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
               }}
             />
 
-            <section aria-label="模板合成与 GIF" data-testid="compositor-section">
-              <div className="wb-card p-5 text-center text-xs text-[var(--wb-text-muted)]">
-                步骤 ③ 模板合成与 GIF：配置好 3 张模板蒙版并让 3
-                组图片就绪后，可在此逐张拖动/缩放买家秀并合成 3 帧循环 GIF。
-              </div>
-            </section>
+            <Compositor
+              state={project}
+              gifBusy={project.gif.status === 'encoding'}
+              gifProgress={gifProgress}
+              onTransformChange={(g, s, t) => controller.updateSlotTransform(g, s, t)}
+              onSetFrameDuration={(ms) => controller.setGifFrameDuration(ms)}
+              onSetOutputLongEdge={(px) => controller.setGifOutputLongEdge(px)}
+              onEncodeGif={() => void controller.encodeGif()}
+              onCancelGif={() => void controller.cancelGif()}
+              onOpenMaskEditor={(i) => setMaskEditorIndex(i)}
+            />
           </div>
         </section>
       </div>
