@@ -23,7 +23,7 @@ export type AssetStore = {
   saveBytes(
     projectId: string,
     bytes: Uint8Array,
-    ext: 'png' | 'gif' | 'jpg',
+    ext: 'png' | 'gif' | 'jpg' | 'webp',
     dest: 'assets' | 'exports',
     name?: string
   ): Promise<MediaAsset>
@@ -40,10 +40,11 @@ const MIME_BY_EXT: Record<string, string> = {
   gif: 'image/gif'
 }
 
-const SAVE_EXT_MIME: Record<'png' | 'gif' | 'jpg', string> = {
+const SAVE_EXT_MIME: Record<'png' | 'gif' | 'jpg' | 'webp', string> = {
   png: 'image/png',
   gif: 'image/gif',
-  jpg: 'image/jpeg'
+  jpg: 'image/jpeg',
+  webp: 'image/webp'
 }
 
 const ALLOWED_DETECTED_TYPES = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
@@ -126,8 +127,8 @@ export function createAssetStore(_baseDir: string, projectStore: ProjectStore): 
 
     async saveBytes(projectId, bytes, ext, dest, name) {
       const projectDir = await ensureProjectDir(projectId)
-      if (ext !== 'png' && ext !== 'gif' && ext !== 'jpg') {
-        throw new Error('不支持的文件类型：仅支持 png / gif / jpg')
+      if (ext !== 'png' && ext !== 'gif' && ext !== 'jpg' && ext !== 'webp') {
+        throw new Error('不支持的文件类型：仅支持 png / gif / jpg / webp')
       }
       if (dest !== 'assets' && dest !== 'exports') {
         throw new Error('非法的保存位置')

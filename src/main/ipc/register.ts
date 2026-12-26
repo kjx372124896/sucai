@@ -1,0 +1,288 @@
+import { copyFile } from 'node:fs/promises'
+import { basename, extname } from 'node:path'
+import { BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import type { ProjectState } from '@shared/contracts'
+import {
+  IPC,
+  isSafeRelativePath,
+  validateIpcInput,
+  type GenerateImageRequest,
+  type GeneratePromptsRequest,
+  type ImportImagesResult,
+  type SaveAsResult,
+  type SaveBytesInput,
+  type SettingsSaveInput
+} from '@shared/ipc-contract'
+import { PROMPT_SYSTEM_INSTRUCTION, buildPromptUserText } from '@shared/schemas'
+import { extForImageMime } from '../providers/http'
+import type { ProviderRegistry } from '../providers/registry'
+import type { SettingsStore } from '../settings-store'
+import type { AssetStore } from '../storage/asset-store'
+import { resolveWithinRoot } from '../storage/media-path'
+import type { ProjectStore } from '../storage/project-store'
+import type { TemplateLibrary } from '../storage/template-library'
+import type { TaskManager } from '../task-manager'
+
+export type IpcContext = {
+  getWindow: () => BrowserWindow | null
+  projectStore: ProjectStore
+  assetStore: AssetStore
+  templateLibrary: TemplateLibrary
+  settingsStore: SettingsStore
+  registry: ProviderRegistry
+  taskManager: TaskManager
+}
+
+const PROJECT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+const TEMPLATE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp'])
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error && err.message ? err.message : String(err)
+}
+
+/** 每个 handler 先经 Zod 校验入参，再调用主进程服务。 */
+export function registerIpc(ctx: IpcContext): void {
+  function handle<T, R>(
+    channel: string,
+    fn: (payload: T, event: IpcMainInvokeEvent) => Promise<R> | R
+  ): void {
+    ipcMain.removeHandler(channel)
+    ipcMain.handle(channel, async (event, payload) => {
+      const data = validateIpcInput<T>(channel, payload)
+      return fn(data, event)
+    })
+  }
+
+  /* ---------------- projects ---------------- */
+
+  handle(IPC.projectsList, () => ctx.projectStore.list())
+
+  handle<{ name: string }, ProjectState>(IPC.projectsCreate, ({ name }) =>
+    ctx.projectStore.create(name)
+  )
+
+  handle<{ id: string }, ProjectState>(IPC.projectsOpen, ({ id }) => ctx.projectStore.open(id))
+
+  handle<{ id: string; state: ProjectState }, void>(IPC.projectsSave, async ({ id, state }) => {
+    if (state.id !== id) throw new Error('项目状态与项目 ID 不一致')
+    await ctx.projectStore.save(id, state)
+  })
+
+  handle<{ id: string; name: string }, ProjectState>(IPC.projectsRename, ({ id, name }) =>
+    ctx.projectStore.rename(id, name)
+  )
+
+  handle<{ id: string }, void>(IPC.projectsDelete, ({ id }) => ctx.projectStore.remove(id))
+
+  /* ---------------- assets ---------------- */
+
+  handle<
+    {
+      projectId: string
+      role: 'product' | 'template'
+      source: 'dialog' | 'drop'
+      paths?: string[]
+    },
+    ImportImagesResult
+  >(IPC.assetsImportImages, async (input) => {
+    let paths: string[]
+    if (input.source === 'dialog') {
+      const options: Electron.OpenDialogOptions = {
+        title: input.role === 'product' ? '导入商品参考图' : '选择模板图',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+      }
+      const win = ctx.getWindow() ?? BrowserWindow.getFocusedWindow()
+      const result = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options)
+      if (result.canceled) return { imported: [], errors: [] }
+      paths = result.filePaths
+    } else {
+      paths = input.paths ?? []
+    }
+    const imported: ImportImagesResult['imported'] = []
+    const errors: ImportImagesResult['errors'] = []
+    for (const p of paths) {
+      try {
+        imported.push(await ctx.assetStore.importImage(input.projectId, p, { role: input.role }))
+      } catch (err) {
+        errors.push({ path: p, error: errorMessage(err) })
+      }
+    }
+    return { imported, errors }
+  })
+
+  handle<SaveBytesInput, Awaited<ReturnType<AssetStore['saveBytes']>>>(
+    IPC.assetsSaveBytes,
+    (input) => {
+      const bytes = input.bytes instanceof Uint8Array ? input.bytes : new Uint8Array(input.bytes)
+      return ctx.assetStore.saveBytes(input.projectId, bytes, input.ext, input.dest, input.name)
+    }
+  )
+
+  /* ---------------- templates ---------------- */
+
+  handle(IPC.templatesFindByHash, ({ hash }: { hash: string }) =>
+    ctx.templateLibrary.findByHash(hash)
+  )
+
+  handle<
+    { projectId: string; assetPath: string; masks: Parameters<TemplateLibrary['saveMasks']>[1] },
+    unknown
+  >(IPC.templatesUpsert, async ({ projectId, assetPath, masks }) => {
+    const project = await ctx.projectStore.open(projectId)
+    const slot = project.templates.find((t) => t.media?.path === assetPath)
+    if (!slot || !slot.media) throw new Error('项目中没有找到该模板图')
+    if (!slot.media.sha256) throw new Error('模板图缺少哈希信息，请重新上传模板')
+    const ext = extname(assetPath).slice(1).toLowerCase()
+    if (!TEMPLATE_EXTS.has(ext)) throw new Error('不支持的模板图片格式')
+    const imageBytes = await ctx.assetStore.readFileBytes(projectId, assetPath)
+    const entry = await ctx.templateLibrary.upsertFromImage({
+      hash: slot.media.sha256,
+      name: slot.media.name,
+      imageBytes,
+      ext: ext as 'png' | 'jpg' | 'jpeg' | 'webp',
+      width: slot.media.width,
+      height: slot.media.height
+    })
+    await ctx.templateLibrary.saveMasks(entry.hash, masks)
+    return (await ctx.templateLibrary.findByHash(entry.hash)) ?? entry
+  })
+
+  handle<{ hash: string; masks: Parameters<TemplateLibrary['saveMasks']>[1] }, void>(
+    IPC.templatesSaveMasks,
+    ({ hash, masks }) => ctx.templateLibrary.saveMasks(hash, masks)
+  )
+
+  handle(IPC.templatesList, () => ctx.templateLibrary.list())
+
+  handle<{ id: string }, void>(IPC.templatesRemove, ({ id }) => ctx.templateLibrary.remove(id))
+
+  /* ---------------- providers ---------------- */
+
+  handle<GeneratePromptsRequest, unknown>(IPC.providersGeneratePrompts, async (input) => {
+    const project = await ctx.projectStore.open(input.projectId)
+    const provider = await ctx.registry.getTextProvider(input.providerId)
+
+    const productImages: Array<{ bytes: Uint8Array; mimeType: string }> = []
+    const names: string[] = []
+    for (const ref of project.productRefs) {
+      let bytes: Uint8Array
+      try {
+        bytes = await ctx.assetStore.readFileBytes(input.projectId, ref.path)
+      } catch {
+        throw new Error(`商品参考图文件缺失：${ref.name}`)
+      }
+      productImages.push({ bytes, mimeType: ref.mimeType })
+      names.push(ref.name)
+    }
+    const extraInstruction = input.extraInstruction ?? project.settings.extraInstruction
+    const genInput = {
+      promptSystem: PROMPT_SYSTEM_INSTRUCTION,
+      userText: buildPromptUserText({
+        imageCount: project.productRefs.length,
+        imageNames: names,
+        extraInstruction
+      }),
+      extraInstruction,
+      productImages
+    }
+    const run = (signal: AbortSignal) => provider.generatePrompts(genInput, signal)
+    try {
+      if (input.taskId) {
+        return await ctx.taskManager.startTask(input.taskId, input.providerId, 'text', (signal) =>
+          run(signal)
+        )
+      }
+      return await run(new AbortController().signal)
+    } catch (err) {
+      throw new Error(errorMessage(err))
+    }
+  })
+
+  handle<GenerateImageRequest, Awaited<ReturnType<AssetStore['saveBytes']>>>(
+    IPC.providersGenerateImage,
+    async (input) => {
+      const project = await ctx.projectStore.open(input.projectId)
+      const cfg = await ctx.settingsStore.getProviderConfig(input.providerId)
+      if (!cfg || cfg.kind !== 'image') throw new Error('未找到图片供应商，请先在设置中配置')
+      const size = ctx.registry.resolveImageSize(cfg, input.size)
+      // 提前校验供应商可用（缺少 API Key 等）
+      await ctx.registry.getImageProvider(input.providerId)
+
+      const referenceImages: Array<{ bytes: Uint8Array; mimeType: string; fileName: string }> = []
+      for (const relPath of input.referencePaths) {
+        const ref = project.productRefs.find((r) => r.path === relPath)
+        let bytes: Uint8Array
+        try {
+          bytes = await ctx.assetStore.readFileBytes(input.projectId, relPath)
+        } catch {
+          throw new Error(`商品参考图文件缺失：${ref?.name ?? relPath}`)
+        }
+        referenceImages.push({
+          bytes,
+          mimeType: ref?.mimeType ?? 'image/png',
+          fileName: ref?.name ?? basename(relPath)
+        })
+      }
+
+      const imageInput = { prompt: input.prompt, referenceImages, size }
+      const { bytes, mimeType } = await ctx.taskManager.startImageTask(
+        input.taskId,
+        input.providerId,
+        imageInput
+      )
+      const ext = extForImageMime(mimeType)
+      const saveExt = ext === 'gif' ? 'png' : (ext as 'png' | 'jpg' | 'webp')
+      return ctx.assetStore.saveBytes(input.projectId, bytes, saveExt, 'assets')
+    }
+  )
+
+  handle<{ taskId: string }, boolean>(IPC.providersCancelTask, ({ taskId }) =>
+    ctx.taskManager.cancelTask(taskId)
+  )
+
+  /* ---------------- settings ---------------- */
+
+  handle(IPC.settingsGetPublic, () => ctx.settingsStore.getPublic())
+
+  handle<SettingsSaveInput, void>(IPC.settingsSave, (input) => ctx.settingsStore.save(input))
+
+  /* ---------------- files ---------------- */
+
+  handle<{ projectId: string; relativePath: string }, void>(
+    IPC.filesRevealInFolder,
+    async ({ projectId, relativePath }) => {
+      if (!PROJECT_ID_RE.test(projectId) || !isSafeRelativePath(relativePath)) {
+        throw new Error('非法的文件路径')
+      }
+      const full = resolveWithinRoot(ctx.projectStore.projectDir(projectId), relativePath)
+      if (!full) throw new Error('非法的文件路径')
+      shell.showItemInFolder(full)
+    }
+  )
+
+  handle<{ projectId: string; relativePath: string; suggestedName?: string }, SaveAsResult>(
+    IPC.filesSaveAs,
+    async ({ projectId, relativePath, suggestedName }) => {
+      if (!PROJECT_ID_RE.test(projectId) || !isSafeRelativePath(relativePath)) {
+        throw new Error('非法的文件路径')
+      }
+      const full = resolveWithinRoot(ctx.projectStore.projectDir(projectId), relativePath)
+      if (!full) throw new Error('非法的文件路径')
+      const safeName =
+        suggestedName && !/[\\/:*?"<>|]/.test(suggestedName) && !suggestedName.includes('..')
+          ? suggestedName
+          : basename(relativePath)
+      const options: Electron.SaveDialogOptions = { title: '另存为', defaultPath: safeName }
+      const win = ctx.getWindow()
+      const result = win
+        ? await dialog.showSaveDialog(win, options)
+        : await dialog.showSaveDialog(options)
+      if (result.canceled || !result.filePath) return { saved: false }
+      await copyFile(full, result.filePath)
+      return { saved: true, path: result.filePath }
+    }
+  )
+}

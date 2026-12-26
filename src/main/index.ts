@@ -1,7 +1,24 @@
 import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
+import { registerIpc } from './ipc/register'
+import { handleMediaProtocol, registerMediaScheme } from './media-protocol'
+import { createElectronSafeStorageCipher, createSettingsStore } from './settings-store'
+import { createProviderRegistry } from './providers/registry'
+import { createAssetStore } from './storage/asset-store'
+import { createProjectStore } from './storage/project-store'
+import { createTemplateLibrary } from './storage/template-library'
+import { createTaskManager } from './task-manager'
+import type { TaskUpdate } from '@shared/ipc-contract'
 
 const isDev = !app.isPackaged
+
+// E2E / 自动化测试可通过环境变量指定隔离的数据目录
+if (process.env['WORKBENCH_USER_DATA']) {
+  app.setPath('userData', process.env['WORKBENCH_USER_DATA'])
+}
+
+// 自定义协议必须在 app ready 之前注册权限
+registerMediaScheme()
 
 let mainWindow: BrowserWindow | null = null
 
@@ -54,6 +71,38 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  const baseDir = app.getPath('userData')
+  const projectsRoot = join(baseDir, 'projects')
+  const templatesRoot = join(baseDir, 'templates')
+
+  const projectStore = createProjectStore(baseDir)
+  const assetStore = createAssetStore(baseDir, projectStore)
+  const templateLibrary = createTemplateLibrary(templatesRoot)
+  const settingsStore = createSettingsStore(baseDir, createElectronSafeStorageCipher())
+  const registry = createProviderRegistry(settingsStore)
+  const taskManager = createTaskManager({
+    generateImage: async (providerId, _taskId, input, signal) => {
+      const provider = await registry.getImageProvider(providerId)
+      return provider.generate(input, signal)
+    },
+    notify: (update: TaskUpdate) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('task:update', update)
+      }
+    }
+  })
+
+  handleMediaProtocol({ projectsRoot, templatesRoot })
+  registerIpc({
+    getWindow: () => mainWindow,
+    projectStore,
+    assetStore,
+    templateLibrary,
+    settingsStore,
+    registry,
+    taskManager
+  })
+
   createWindow()
 
   app.on('activate', () => {
