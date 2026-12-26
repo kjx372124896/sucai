@@ -1,0 +1,375 @@
+import { describe, expect, it } from 'vitest'
+import {
+  GIF_FRAME_DURATIONS_MS,
+  GIF_OUTPUT_LONG_EDGES,
+  SELECTION_LIMIT_ERROR,
+  canOpenCompositor,
+  createDefaultProjectState,
+  invalidateGif,
+  isValidMask,
+  markInterruptedTasks,
+  moveSelectedTile,
+  nextTileSelection,
+  normalizeProjectState,
+  parsePromptResponse,
+  type BuyerShowGroup,
+  type MediaAsset,
+  type ProjectState,
+  type TemplateSlot
+} from './contracts'
+
+function asset(id: string, path = `assets/${id}.png`): MediaAsset {
+  return { id, path, name: `${id}.png`, mimeType: 'image/png', width: 100, height: 100, bytes: 10 }
+}
+
+function makeReadyState(): ProjectState {
+  const state = createDefaultProjectState('测试项目', 'p1', '2026-01-01T00:00:00.000Z')
+  const masks = [
+    { x: 0.04, y: 0.3, width: 0.44, height: 0.5, radius: 0.08 },
+    { x: 0.52, y: 0.3, width: 0.44, height: 0.24, radius: 0.08 },
+    { x: 0.52, y: 0.56, width: 0.44, height: 0.24, radius: 0.08 }
+  ]
+  state.templates = state.templates.map((t, i) => ({
+    ...t,
+    media: asset(`t${i}`),
+    masks: masks.map((m) => ({ ...m })),
+    masksConfigured: true
+  })) as [TemplateSlot, TemplateSlot, TemplateSlot]
+  state.groups = state.groups.map((g, i) => ({
+    ...g,
+    status: 'ready',
+    result: asset(`r${i}`),
+    tiles: [0, 1, 2, 3].map((n) => ({ index: n as 0 | 1 | 2 | 3, media: asset(`r${i}-${n}`) })),
+    selected: [0, 1, 2]
+  })) as [BuyerShowGroup, BuyerShowGroup, BuyerShowGroup]
+  return state
+}
+
+describe('constants & default state', () => {
+  it('exports GIF constants', () => {
+    expect(GIF_FRAME_DURATIONS_MS).toEqual([1000, 2000, 3000])
+    expect(GIF_OUTPUT_LONG_EDGES).toEqual([1080, 1440, 1600])
+    expect(SELECTION_LIMIT_ERROR).toBe('每组只能选择 3 张，请先取消一张')
+  })
+
+  it('creates default project state with 3 templates, 3 groups and default gif settings', () => {
+    const s = createDefaultProjectState('我的项目', 'abc', '2026-01-01T00:00:00.000Z')
+    expect(s.schemaVersion).toBe(1)
+    expect(s.id).toBe('abc')
+    expect(s.name).toBe('我的项目')
+    expect(s.createdAt).toBe('2026-01-01T00:00:00.000Z')
+    expect(s.updatedAt).toBe('2026-01-01T00:00:00.000Z')
+    expect(s.templates).toHaveLength(3)
+    expect(s.templates.map((t) => t.index)).toEqual([0, 1, 2])
+    expect(s.templates.every((t) => !t.masksConfigured && t.masks.length === 0 && !t.media)).toBe(
+      true
+    )
+    expect(s.groups).toHaveLength(3)
+    expect(s.groups.map((g) => g.index)).toEqual([0, 1, 2])
+    for (const g of s.groups) {
+      expect(g.status).toBe('idle')
+      expect(g.selected).toEqual([])
+      expect(g.transforms).toEqual([
+        { offsetX: 0, offsetY: 0, scale: 1 },
+        { offsetX: 0, offsetY: 0, scale: 1 },
+        { offsetX: 0, offsetY: 0, scale: 1 }
+      ])
+    }
+    // 变换对象互不共享引用
+    expect(s.groups[0].transforms[0]).not.toBe(s.groups[0].transforms[1])
+    expect(s.gif).toEqual({
+      status: 'idle',
+      frameDurationMs: 2000,
+      outputLongEdge: 1600,
+      stale: false
+    })
+    expect(s.prompts).toEqual([])
+    expect(s.promptRun).toEqual({ status: 'idle' })
+    expect(s.productRefs).toEqual([])
+    expect(s.settings).toEqual({})
+  })
+
+  it('defaults now to current time when omitted', () => {
+    const s = createDefaultProjectState('x', 'y')
+    expect(() => new Date(s.createdAt).toISOString()).not.toThrow()
+    expect(Number.isNaN(Date.parse(s.createdAt))).toBe(false)
+  })
+})
+
+describe('normalizeProjectState', () => {
+  it('does not throw for undefined and returns default structure', () => {
+    const s = normalizeProjectState(undefined)
+    expect(s.schemaVersion).toBe(1)
+    expect(s.templates).toHaveLength(3)
+    expect(s.groups).toHaveLength(3)
+    expect(s.gif.frameDurationMs).toBe(2000)
+    expect(s.gif.outputLongEdge).toBe(1600)
+    expect(s.gif.stale).toBe(false)
+  })
+
+  it('preserves valid productRefs and renumbers order', () => {
+    const s = normalizeProjectState({
+      id: 'pid',
+      name: '保留',
+      productRefs: [{ ...asset('a'), order: 2 }, { ...asset('b'), order: 1 }, { id: 'broken' }]
+    })
+    expect(s.id).toBe('pid')
+    expect(s.name).toBe('保留')
+    expect(s.productRefs.map((p) => p.id)).toEqual(['b', 'a'])
+    expect(s.productRefs.map((p) => p.order)).toEqual([1, 2])
+  })
+
+  it('falls back invalid fields and keeps valid groups/templates/gif', () => {
+    const s = normalizeProjectState({
+      schemaVersion: 1,
+      templates: [
+        {
+          index: 0,
+          media: asset('t0'),
+          masks: [{ x: 0.1, y: 0.1, width: 0.3, height: 0.3, radius: 0.1 }],
+          masksConfigured: true
+        },
+        { index: 1, masksConfigured: true, masks: 'nope' },
+        { index: 2, media: { id: 1 } }
+      ],
+      groups: [
+        {
+          index: 0,
+          status: 'ready',
+          tiles: [{ index: 0, media: asset('x') }],
+          selected: [7, 0, 0, 2, 3],
+          transforms: [{ offsetX: 0.1, offsetY: 0, scale: 2 }, 'bad']
+        },
+        { status: 'weird', selected: 'nope' }
+      ],
+      gif: { status: 'ready', frameDurationMs: 500, outputLongEdge: 99999, stale: 'yes' },
+      prompts: [
+        { id: 'a', index: 0, scene: 's', person: 'p', text: 't' },
+        { id: 'b', text: 3 }
+      ]
+    })
+    expect(s.templates).toHaveLength(3)
+    // 只有 1 个蒙版时 masksConfigured 必须为 false
+    expect(s.templates[0].masksConfigured).toBe(false)
+    expect(s.templates[0].media?.id).toBe('t0')
+    expect(s.templates[1].masks).toEqual([])
+    expect(s.templates[1].masksConfigured).toBe(false)
+    expect(s.templates[2].media).toBeUndefined()
+    // 组 0 有效切图为 1 个，selected 去重限 3 且限定 0..3
+    expect(s.groups[0].status).toBe('ready')
+    expect(s.groups[0].tiles).toHaveLength(1)
+    expect(s.groups[0].selected).toEqual([0, 2, 3])
+    expect(s.groups[0].transforms[0]).toEqual({ offsetX: 0.1, offsetY: 0, scale: 2 })
+    expect(s.groups[0].transforms[1]).toEqual({ offsetX: 0, offsetY: 0, scale: 1 })
+    expect(s.groups[0].transforms).toHaveLength(3)
+    // 组 1 非法回退
+    expect(s.groups[1].status).toBe('idle')
+    expect(s.groups[1].selected).toEqual([])
+    // gif 非法值回退默认
+    expect(s.gif.status).toBe('ready')
+    expect(s.gif.frameDurationMs).toBe(2000)
+    expect(s.gif.outputLongEdge).toBe(1600)
+    expect(s.gif.stale).toBe(false)
+    // prompts 保留合法项
+    expect(s.prompts).toHaveLength(1)
+    expect(s.prompts[0].id).toBe('a')
+  })
+})
+
+describe('parsePromptResponse', () => {
+  const valid = {
+    prompts: [
+      { scene: '客厅', person: '年轻女性', prompt: '提示词一' },
+      { scene: '卧室', person: '中年男性', prompt: '提示词二' },
+      { scene: '阳台', person: '老人', prompt: '提示词三' }
+    ]
+  }
+
+  it('accepts plain JSON', () => {
+    const out = parsePromptResponse(JSON.stringify(valid))
+    expect(out).toHaveLength(3)
+    expect(out[0]).toEqual({ scene: '客厅', person: '年轻女性', prompt: '提示词一' })
+  })
+
+  it('accepts JSON wrapped in a fenced code block', () => {
+    const raw = '```json\n' + JSON.stringify(valid, null, 2) + '\n```'
+    const out = parsePromptResponse(raw)
+    expect(out.map((p) => p.prompt)).toEqual(['提示词一', '提示词二', '提示词三'])
+  })
+
+  it('accepts bare fenced code block with whitespace around', () => {
+    const raw = '  \n```\n' + JSON.stringify(valid) + '\n```\n  '
+    expect(parsePromptResponse(raw)).toHaveLength(3)
+  })
+
+  it('trims prompt text and tolerates missing scene/person', () => {
+    const raw = JSON.stringify({
+      prompts: [
+        { prompt: '  A  ' },
+        { scene: null, person: 'b', prompt: 'B' },
+        { scene: 'c', prompt: 'C' }
+      ]
+    })
+    const out = parsePromptResponse(raw)
+    expect(out[0]).toEqual({ scene: '', person: '', prompt: 'A' })
+    expect(out[1].person).toBe('b')
+    expect(out[1].scene).toBe('')
+  })
+
+  it('rejects invalid JSON with a readable Chinese error', () => {
+    expect(() => parsePromptResponse('not json at all')).toThrow(/^提示词生成结果格式无效：/)
+  })
+
+  it('rejects 2 or 4 prompts', () => {
+    expect(() =>
+      parsePromptResponse(JSON.stringify({ prompts: valid.prompts.slice(0, 2) }))
+    ).toThrow(/^提示词生成结果格式无效：/)
+    expect(() =>
+      parsePromptResponse(
+        JSON.stringify({ prompts: [...valid.prompts, { scene: 'x', person: 'y', prompt: 'z' }] })
+      )
+    ).toThrow(/^提示词生成结果格式无效：/)
+  })
+
+  it('rejects blank prompts', () => {
+    const bad = JSON.parse(JSON.stringify(valid))
+    bad.prompts[1].prompt = '   '
+    expect(() => parsePromptResponse(JSON.stringify(bad))).toThrow(/^提示词生成结果格式无效：/)
+  })
+
+  it('rejects over-long prompts (> 4000 chars)', () => {
+    const bad = JSON.parse(JSON.stringify(valid))
+    bad.prompts[0].prompt = 'a'.repeat(4001)
+    expect(() => parsePromptResponse(JSON.stringify(bad))).toThrow(/^提示词生成结果格式无效：/)
+    const ok = JSON.parse(JSON.stringify(valid))
+    ok.prompts[0].prompt = 'a'.repeat(4000)
+    expect(parsePromptResponse(JSON.stringify(ok))[0].prompt).toHaveLength(4000)
+  })
+
+  it('rejects non-object payloads', () => {
+    expect(() => parsePromptResponse('[]')).toThrow(/^提示词生成结果格式无效：/)
+    expect(() => parsePromptResponse('"text"')).toThrow(/^提示词生成结果格式无效：/)
+  })
+})
+
+describe('tile selection rules', () => {
+  it('appends unselected tile and removes selected tile', () => {
+    expect(nextTileSelection([], 2)).toEqual({ selected: [2] })
+    expect(nextTileSelection([2], 2)).toEqual({ selected: [] })
+    expect(nextTileSelection([0, 3], 1)).toEqual({ selected: [0, 3, 1] })
+  })
+
+  it('rejects a 4th selection with the limit error and keeps original order', () => {
+    const res = nextTileSelection([2, 0, 1], 3)
+    expect(res.selected).toEqual([2, 0, 1])
+    expect(res.error).toBe(SELECTION_LIMIT_ERROR)
+  })
+
+  it('does not mutate the input array', () => {
+    const input = [0, 1]
+    nextTileSelection(input, 2)
+    expect(input).toEqual([0, 1])
+  })
+
+  it('moves a selected tile to another slot position', () => {
+    expect(moveSelectedTile([0, 1, 2], 2, 0)).toEqual([2, 0, 1])
+    expect(moveSelectedTile([0, 1, 2], 0, 2)).toEqual([1, 2, 0])
+    expect(moveSelectedTile([0, 1, 2], 1, 1)).toEqual([0, 1, 2])
+    // 越界返回副本
+    const input = [0, 1, 2]
+    expect(moveSelectedTile(input, 5, 0)).toEqual([0, 1, 2])
+    expect(moveSelectedTile(input, 0, 9)).toEqual([0, 1, 2])
+  })
+})
+
+describe('isValidMask', () => {
+  it('accepts valid normalized masks and rejects out-of-range ones', () => {
+    expect(isValidMask({ x: 0.1, y: 0.2, width: 0.3, height: 0.4, radius: 0.1 })).toBe(true)
+    expect(isValidMask({ x: 0, y: 0, width: 1, height: 1, radius: 0 })).toBe(true)
+    expect(isValidMask({ x: -0.01, y: 0, width: 0.3, height: 0.4, radius: 0.1 })).toBe(false)
+    expect(isValidMask({ x: 0.8, y: 0, width: 0.3, height: 0.4, radius: 0.1 })).toBe(false)
+    expect(isValidMask({ x: 0, y: 0, width: 0, height: 0.4, radius: 0.1 })).toBe(false)
+    expect(isValidMask({ x: 0, y: 0, width: 0.3, height: 0.4, radius: 0.6 })).toBe(false)
+    expect(isValidMask({ x: Number.NaN, y: 0, width: 0.3, height: 0.4, radius: 0.1 })).toBe(false)
+  })
+})
+
+describe('canOpenCompositor', () => {
+  it('rejects default state', () => {
+    const res = canOpenCompositor(createDefaultProjectState('x', 'y'))
+    expect(res.ok).toBe(false)
+    expect(res.reason).toBeTruthy()
+  })
+
+  it('rejects when a template mask is not configured, a group is not ready, or selection is not 3', () => {
+    let s = makeReadyState()
+    expect(canOpenCompositor(s)).toEqual({ ok: true })
+
+    s = makeReadyState()
+    s.templates[1] = { ...s.templates[1], masksConfigured: false }
+    expect(canOpenCompositor(s).ok).toBe(false)
+
+    s = makeReadyState()
+    s.templates[2] = { ...s.templates[2], masks: s.templates[2].masks.slice(0, 2) }
+    expect(canOpenCompositor(s).ok).toBe(false)
+
+    s = makeReadyState()
+    s.templates[0] = { ...s.templates[0], masks: [{ ...s.templates[0].masks[0], width: 5 }] }
+    expect(canOpenCompositor(s).ok).toBe(false)
+
+    s = makeReadyState()
+    s.groups[2] = { ...s.groups[2], status: 'failed' }
+    expect(canOpenCompositor(s).ok).toBe(false)
+
+    s = makeReadyState()
+    s.groups[0] = { ...s.groups[0], tiles: s.groups[0].tiles!.slice(0, 3) }
+    expect(canOpenCompositor(s).ok).toBe(false)
+
+    s = makeReadyState()
+    s.groups[1] = { ...s.groups[1], selected: [0, 1] }
+    expect(canOpenCompositor(s).ok).toBe(false)
+  })
+})
+
+describe('invalidateGif & markInterruptedTasks', () => {
+  it('invalidateGif marks stale while keeping the existing file', () => {
+    const s = makeReadyState()
+    s.gif = {
+      ...s.gif,
+      status: 'ready',
+      file: asset('gif', 'exports/a.gif'),
+      width: 100,
+      height: 100,
+      bytes: 10
+    }
+    const next = invalidateGif(s)
+    expect(next.gif.stale).toBe(true)
+    expect(next.gif.file).toEqual(asset('gif', 'exports/a.gif'))
+    expect(next).not.toBe(s)
+    // 没有 GIF 文件时不标记过期
+    const noFile = invalidateGif(makeReadyState())
+    expect(noFile.gif.stale).toBe(false)
+  })
+
+  it('markInterruptedTasks turns generating/splitting groups into interrupted and keeps old data', () => {
+    const s = makeReadyState()
+    s.groups[0] = { ...s.groups[0], status: 'generating', taskId: 't0', error: 'old' }
+    s.groups[1] = { ...s.groups[1], status: 'splitting' }
+    s.groups[2] = { ...s.groups[2], status: 'idle' }
+    s.gif = { ...s.gif, status: 'encoding' }
+    const next = markInterruptedTasks(s)
+    expect(next.groups[0].status).toBe('interrupted')
+    expect(next.groups[1].status).toBe('interrupted')
+    expect(next.groups[2].status).toBe('idle')
+    // 旧数据保留
+    expect(next.groups[0].tiles).toHaveLength(4)
+    expect(next.groups[0].selected).toEqual([0, 1, 2])
+    expect(next.groups[0].result?.id).toBe('r0')
+    expect(next.groups[0].transforms).toEqual(s.groups[0].transforms)
+    expect(next.gif.status).toBe('failed')
+    expect(next.gif.error).toBe('GIF 编码被中断，请重新合成')
+    // 原状态不被修改
+    expect(s.groups[0].status).toBe('generating')
+    expect(s.gif.status).toBe('encoding')
+  })
+})
