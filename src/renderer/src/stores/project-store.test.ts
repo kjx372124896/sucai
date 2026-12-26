@@ -119,12 +119,10 @@ describe('renderer project store', () => {
     store
       .getState()
       .updateState((p) => ({ ...p, settings: { ...p.settings, extraInstruction: '补充' } }))
-    store
-      .getState()
-      .updateState((p) => ({
-        ...p,
-        settings: { ...p.settings, extraInstruction: (p.settings.extraInstruction ?? '') + '2' }
-      }))
+    store.getState().updateState((p) => ({
+      ...p,
+      settings: { ...p.settings, extraInstruction: (p.settings.extraInstruction ?? '') + '2' }
+    }))
 
     const cur = store.getState().currentProject!
     expect(cur.name).toBe('改名')

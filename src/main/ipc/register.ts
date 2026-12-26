@@ -89,7 +89,7 @@ export function registerIpc(ctx: IpcContext): void {
     if (input.source === 'dialog') {
       const options: Electron.OpenDialogOptions = {
         title: input.role === 'product' ? '导入商品参考图' : '选择模板图',
-        properties: ['openFile', 'multiSelections'],
+        properties: input.role === 'product' ? ['openFile', 'multiSelections'] : ['openFile'],
         filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
       }
       const win = ctx.getWindow() ?? BrowserWindow.getFocusedWindow()
