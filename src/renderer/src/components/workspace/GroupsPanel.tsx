@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import type { BuyerShowGroup, GroupStatus, ProjectState } from '@shared/contracts'
 import { mediaUrl } from '../../lib/media'
+import { resolveProviderId } from '../../lib/provider-resolution'
 import { useSettingsStore } from '../../stores/settings-store'
 import { cn } from '../../lib/cn'
 import { Button } from '../ui/Button'
@@ -268,12 +269,10 @@ export function GroupsPanel({
   const promptsReady =
     state.prompts.length === 3 && state.prompts.every((p) => p.text.trim().length > 0)
   const hasRefs = state.productRefs.length > 0
-  const hasDefaultImageProvider = useSettingsStore((s) =>
-    Boolean(
-      s.settings.defaultImageProviderId || s.settings.providers.some((p) => p.kind === 'image')
-    )
+  // 与控制器/提示词面板共用同一解析规则，避免按钮可点但实际解析不到图片模型
+  const hasImageProvider = useSettingsStore((s) =>
+    Boolean(resolveProviderId('image', state.settings.imageProviderId, s.settings))
   )
-  const hasImageProvider = Boolean(state.settings.imageProviderId) || hasDefaultImageProvider
 
   const blockReason = !promptsReady
     ? '请先完成步骤 1：生成 3 份提示词'

@@ -1,7 +1,9 @@
 import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { registerIpc } from './ipc/register'
 import { handleMediaProtocol, registerMediaScheme } from './media-protocol'
+import { isAllowedNavigationUrl } from './navigation'
 import { createElectronSafeStorageCipher, createSettingsStore } from './settings-store'
 import { createProviderRegistry } from './providers/registry'
 import { createAssetStore } from './storage/asset-store'
@@ -55,15 +57,16 @@ function createWindow(): void {
     }
     return { action: 'deny' }
   })
+  const devUrl = isDev ? process.env['ELECTRON_RENDERER_URL'] : undefined
+  const appFileUrl = pathToFileURL(join(__dirname, '../renderer/index.html')).href
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    const devUrl = process.env['ELECTRON_RENDERER_URL']
-    if (devUrl && url.startsWith(devUrl)) return
-    if (url.startsWith('file://')) return
-    event.preventDefault()
+    // 只允许停留在应用入口页面：其它 file:// 页面（如误拖入的文件）或外部地址一律拒绝
+    if (!isAllowedNavigationUrl(url, { appFileUrl, devUrl })) {
+      event.preventDefault()
+    }
   })
 
-  const devUrl = process.env['ELECTRON_RENDERER_URL']
-  if (isDev && devUrl) {
+  if (devUrl) {
     void mainWindow.loadURL(devUrl)
   } else {
     void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))

@@ -15,11 +15,13 @@ import {
   type MediaAsset,
   type ProjectState,
   type PromptDraft,
+  type PublicProviderConfig,
   type SlotTransform
 } from '@shared/contracts'
 import type { TaskUpdate, WorkbenchApi } from '@shared/ipc-contract'
 import { getBridge, ipcErrorMessage } from '../lib/bridge'
 import { mediaUrl } from '../lib/media'
+import { resolveProviderId } from '../lib/provider-resolution'
 import {
   blobToRgbaFrames,
   buildGifFramesFromState,
@@ -41,8 +43,12 @@ export type WorkspaceControllerOptions = {
   splitTiles: (input: { projectId: string; result: MediaAsset }) => Promise<BuyerShowTile[]>
   makeTaskId?: (prefix: string) => string
   subscribeTaskUpdates?: (cb: (update: TaskUpdate) => void) => () => void
-  /** 项目未显式选择供应商时的默认值（来自设置） */
-  getDefaults?: () => { defaultTextProviderId?: string; defaultImageProviderId?: string }
+  /** 设置中的供应商信息（项目未显式选择时的默认值，以及用于校验的完整供应商列表） */
+  getDefaults?: () => {
+    defaultTextProviderId?: string
+    defaultImageProviderId?: string
+    providers?: PublicProviderConfig[]
+  }
   /** GIF 编码依赖（默认实现见文件底部 useWorkspaceController） */
   renderGifFrames?: (input: {
     state: ProjectState
@@ -84,7 +90,12 @@ export type WorkspaceController = {
 }
 
 type RunHandle = { taskId: string; cancelled: boolean }
-type GifRun = { aborter: AbortController; cancelled: boolean }
+type GifRun = {
+  aborter: AbortController
+  cancelled: boolean
+  staleBefore: boolean
+  contentKey: string
+}
 
 function defaultMakeTaskId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -106,6 +117,28 @@ function patchGroup(
   patch: Partial<BuyerShowGroup>
 ): ProjectState {
   return { ...state, groups: replaceGroup(state, index, { ...state.groups[index], ...patch }) }
+}
+
+/**
+ * GIF 内容指纹：只包含会影响合成画面的状态（模板与蒙版、分组结果/切图/选图/变换、输出参数）。
+ * 合成开始与结束时各取一次；若不同，说明编码期间内容发生了变化，新文件相对当前内容已过期。
+ */
+function gifContentKey(state: ProjectState): string {
+  return JSON.stringify({
+    templates: state.templates.map((t) => ({
+      media: t.media ? [t.media.id, t.media.width, t.media.height] : null,
+      masks: t.masks,
+      masksConfigured: t.masksConfigured
+    })),
+    groups: state.groups.map((g) => ({
+      result: g.result?.id ?? null,
+      tiles: g.tiles?.map((t) => [t.index, t.media.id]) ?? null,
+      selected: g.selected,
+      transforms: g.transforms
+    })),
+    frameDurationMs: state.gif.frameDurationMs,
+    outputLongEdge: state.gif.outputLongEdge
+  })
 }
 
 /**
@@ -166,12 +199,17 @@ export function createWorkspaceController(
     store.getState().updateState(updater, { immediate })
   }
 
+  // 与 PromptPanel/GroupsPanel 共用同一解析规则：项目选择 → 默认 → 同类型第一个供应商
   function resolveTextProviderId(project: ProjectState): string | undefined {
-    return project.settings.textProviderId ?? options.getDefaults?.().defaultTextProviderId
+    return resolveProviderId('text', project.settings.textProviderId, options.getDefaults?.() ?? {})
   }
 
   function resolveImageProviderId(project: ProjectState): string | undefined {
-    return project.settings.imageProviderId ?? options.getDefaults?.().defaultImageProviderId
+    return resolveProviderId(
+      'image',
+      project.settings.imageProviderId,
+      options.getDefaults?.() ?? {}
+    )
   }
 
   function validateImageRun(project: ProjectState): string | undefined {
@@ -584,7 +622,16 @@ export function createWorkspaceController(
       return
     }
 
-    const run: GifRun = { aborter: new AbortController(), cancelled: false }
+    // 开始合成时记录内容指纹并把旧文件的 stale 清零；结束/失败/取消时对比指纹与编码前的 stale，
+    // 以判断新文件（或保留下来的旧文件）相对当前内容是否仍然过期。
+    const staleBefore = project.gif.stale === true
+    const contentKey = gifContentKey(project)
+    const run: GifRun = {
+      aborter: new AbortController(),
+      cancelled: false,
+      staleBefore,
+      contentKey
+    }
     gifRun = run
     updateProject(
       projectId,
@@ -649,7 +696,8 @@ export function createWorkspaceController(
             bytes: file.bytes,
             frameDurationMs,
             outputLongEdge,
-            stale: false
+            // 新 GIF 渲染自开始合成时的内容快照；若编码期间内容又变了，相对当前内容仍是过期的。
+            stale: gifContentKey(p) !== contentKey || p.gif.stale === true
           }
         }),
         true
@@ -661,7 +709,12 @@ export function createWorkspaceController(
         projectId,
         (p) => ({
           ...p,
-          gif: { ...p.gif, status: 'failed', error: cancelled ? '已取消' : ipcErrorMessage(err) }
+          gif: {
+            ...p.gif,
+            status: 'failed',
+            error: cancelled ? '已取消' : ipcErrorMessage(err),
+            stale: gifContentKey(p) !== contentKey || p.gif.stale === true || staleBefore
+          }
         }),
         true
       )
@@ -683,7 +736,16 @@ export function createWorkspaceController(
       project.id,
       (p) =>
         p.gif.status === 'encoding'
-          ? { ...p, gif: { ...p.gif, status: 'failed', error: '已取消' } }
+          ? {
+              ...p,
+              gif: {
+                ...p.gif,
+                status: 'failed',
+                error: '已取消',
+                stale:
+                  gifContentKey(p) !== run.contentKey || p.gif.stale === true || run.staleBefore
+              }
+            }
           : p,
       true
     )
@@ -731,72 +793,137 @@ export function createWorkspaceController(
   }
 }
 
-/** React 钩子：在 Workspace 生命周期内创建唯一控制器，卸载时释放订阅并取消进行中的任务。 */
+export type ControllerHandle = {
+  /** 稳定句柄：始终委托到当前挂载的控制器实例 */
+  controller: WorkspaceController
+  mount(): void
+  unmount(): void
+}
+
+/**
+ * 控制器生命周期句柄。React 19 StrictMode 开发模式会执行 挂载 → 清理 → 再挂载：
+ * 若只在 ref 里创建一次并在清理时 dispose，再挂载后所有调用都会落到已释放的实例上（写入变成空操作）。
+ * 这里每次 mount 都确保有新的可用实例，unmount 释放当前实例；对外的 controller 只做委托。
+ */
+export function createControllerHandle(factory: () => WorkspaceController): ControllerHandle {
+  let current: WorkspaceController | null = null
+  const controller: WorkspaceController = {
+    generatePrompts: async () => {
+      await current?.generatePrompts()
+    },
+    cancelPrompts: async () => {
+      await current?.cancelPrompts()
+    },
+    generateImages: async () => (current ? current.generateImages() : { error: '工作区尚未就绪' }),
+    cancelImages: async () => {
+      await current?.cancelImages()
+    },
+    retryGroup: async (index) =>
+      current ? current.retryGroup(index) : { error: '工作区尚未就绪' },
+    retrySplit: async (index) => {
+      await current?.retrySplit(index)
+    },
+    toggleTile: (groupIndex, tileIndex) =>
+      current ? current.toggleTile(groupIndex, tileIndex) : { ok: false },
+    moveTile: (groupIndex, from, to) => {
+      current?.moveTile(groupIndex, from, to)
+    },
+    updatePrompt: (index, patch) => {
+      current?.updatePrompt(index, patch)
+    },
+    updateSlotTransform: (groupIndex, slotIndex, transform) => {
+      current?.updateSlotTransform(groupIndex, slotIndex, transform)
+    },
+    setGifFrameDuration: (ms) => {
+      current?.setGifFrameDuration(ms)
+    },
+    setGifOutputLongEdge: (px) => {
+      current?.setGifOutputLongEdge(px)
+    },
+    encodeGif: async () => {
+      await current?.encodeGif()
+    },
+    cancelGif: async () => {
+      await current?.cancelGif()
+    },
+    dispose: () => {
+      const c = current
+      current = null
+      c?.dispose()
+    }
+  }
+  return {
+    controller,
+    mount() {
+      if (!current) current = factory()
+    },
+    unmount() {
+      const c = current
+      current = null
+      c?.dispose()
+    }
+  }
+}
+
+/** React 钩子：在 Workspace 生命周期内持有控制器句柄，卸载时释放订阅并取消进行中的任务。 */
 export function useWorkspaceController(
   hooks: {
     onGifProgress?: (progress: { done: number; total: number } | null) => void
   } = {}
 ): WorkspaceController {
-  const ref = useRef<WorkspaceController | null>(null)
   const progressRef = useRef(hooks.onGifProgress)
   progressRef.current = hooks.onGifProgress
-  if (!ref.current) {
-    ref.current = createWorkspaceController({
-      bridge: getBridge(),
-      store: getProjectStore(),
-      splitTiles: async ({ projectId, result }) => {
-        const stem = result.name.replace(/\.[^.]+$/, '') || result.id
-        const tiles = await splitImageToTiles(
-          { sourcePath: mediaUrl(projectId, result.path) },
-          {
-            saveTile: (bytes, index) =>
-              getBridge().assets.saveBytes(
-                projectId,
-                bytes,
-                'png',
-                'assets',
-                `${stem}-tile${index + 1}.png`
-              )
-          }
-        )
-        return tiles
-      },
-      subscribeTaskUpdates: (cb) => getBridge().onTaskUpdate(cb),
-      renderGifFrames: ({ state }) =>
-        buildGifFramesFromState(
-          { state, loadBitmap: (url) => loadImageBitmap(url) as Promise<CanvasImageSource> },
-          { mediaUrl }
-        ),
-      blobsToRgba: (blobs, width, height) => blobToRgbaFrames(blobs, width, height),
-      encodeGifBytes: (input) =>
-        encodeFramesInWorker({
-          width: input.width,
-          height: input.height,
-          delayMs: input.delayMs,
-          frames: input.frames,
-          signal: input.signal,
-          onProgress: (done) => {
-            if (ref.current) {
-              // 进度以帧为单位（0 → 3），由 worker 消息上报
-              void done
+
+  const handleRef = useRef<ControllerHandle | null>(null)
+  if (!handleRef.current) {
+    handleRef.current = createControllerHandle(() =>
+      createWorkspaceController({
+        bridge: getBridge(),
+        store: getProjectStore(),
+        splitTiles: async ({ projectId, result }) => {
+          const stem = result.name.replace(/\.[^.]+$/, '') || result.id
+          const tiles = await splitImageToTiles(
+            { sourcePath: mediaUrl(projectId, result.path) },
+            {
+              saveTile: (bytes, index) =>
+                getBridge().assets.saveBytes(
+                  projectId,
+                  bytes,
+                  'png',
+                  'assets',
+                  `${stem}-tile${index + 1}.png`
+                )
             }
-          }
-        }),
-      saveGif: (input) => saveGifToProject(input),
-      onGifProgress: (progress) => progressRef.current?.(progress),
-      getDefaults: () => {
-        const s = useSettingsStore.getState().settings
-        return {
-          defaultTextProviderId: s.defaultTextProviderId,
-          defaultImageProviderId: s.defaultImageProviderId
-        }
-      }
-    })
+          )
+          return tiles
+        },
+        subscribeTaskUpdates: (cb) => getBridge().onTaskUpdate(cb),
+        renderGifFrames: ({ state }) =>
+          buildGifFramesFromState(
+            { state, loadBitmap: (url) => loadImageBitmap(url) as Promise<CanvasImageSource> },
+            { mediaUrl }
+          ),
+        blobsToRgba: (blobs, width, height) => blobToRgbaFrames(blobs, width, height),
+        encodeGifBytes: (input) =>
+          encodeFramesInWorker({
+            width: input.width,
+            height: input.height,
+            delayMs: input.delayMs,
+            frames: input.frames,
+            signal: input.signal
+          }),
+        saveGif: (input) => saveGifToProject(input),
+        onGifProgress: (progress) => progressRef.current?.(progress),
+        getDefaults: () => useSettingsStore.getState().settings
+      })
+    )
   }
+  const handle = handleRef.current
+
   useEffect(() => {
-    return () => {
-      ref.current?.dispose()
-    }
-  }, [])
-  return ref.current
+    handle.mount()
+    return () => handle.unmount()
+  }, [handle])
+
+  return handle.controller
 }

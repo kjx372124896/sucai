@@ -3,12 +3,17 @@ import {
   createDefaultProjectState,
   SELECTION_LIMIT_ERROR,
   type MediaAsset,
-  type ProjectState
+  type ProjectState,
+  type PublicProviderConfig
 } from '@shared/contracts'
 import type { GenerateImageRequest, TaskUpdate, WorkbenchApi } from '@shared/ipc-contract'
 import { createDefaultMasks } from '@shared/geometry'
 import { createProjectStore } from '../stores/project-store'
-import { createWorkspaceController } from './use-workspace-controller'
+import {
+  createControllerHandle,
+  createWorkspaceController,
+  type WorkspaceController
+} from './use-workspace-controller'
 
 function asset(id: string, path = `assets/${id}.png`): MediaAsset {
   return { id, path, name: `${id}.png`, mimeType: 'image/png', width: 100, height: 100, bytes: 10 }
@@ -39,7 +44,14 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject }
 }
 
-function setup(initial?: ProjectState) {
+type ProviderDefaults = {
+  defaultTextProviderId?: string
+  defaultImageProviderId?: string
+  providers?: PublicProviderConfig[]
+}
+
+function setup(initial?: ProjectState, initialDefaults?: ProviderDefaults) {
+  let defaults: ProviderDefaults = initialDefaults ?? {}
   const state = initial ?? projectWithPrompts()
   const projects = new Map<string, ProjectState>([[state.id, structuredClone(state)]])
   const saves: Array<{ id: string; state: ProjectState }> = []
@@ -148,12 +160,16 @@ function setup(initial?: ProjectState) {
     blobsToRgba: (blobs, w, h) => blobsToRgbaImpl(blobs, w, h),
     encodeGifBytes: (input) => encodeGifBytesImpl(input),
     saveGif: (input) => saveGifImpl(input as never),
-    onGifProgress: (p) => gifProgress.push(p)
+    onGifProgress: (p) => gifProgress.push(p),
+    getDefaults: () => defaults
   })
 
   return {
     store,
     controller,
+    setDefaults(next: ProviderDefaults) {
+      defaults = next
+    },
     projects,
     saves,
     imageCalls,
@@ -703,5 +719,233 @@ describe('workspace controller: encodeGif / cancelGif', () => {
     await tick(5)
     expect(t.store.getState().currentProject).toBeNull()
     expect(t.projects.get('p1')?.gif.status).not.toBe('ready')
+  })
+})
+
+describe('workspace controller: provider resolution', () => {
+  const textA: PublicProviderConfig = {
+    id: 'text-a',
+    kind: 'text',
+    protocol: 'openai-chat',
+    name: '文本 A',
+    baseUrl: 'https://a.example/v1',
+    model: 'm',
+    supportsImages: false,
+    hasApiKey: true
+  }
+  const textB: PublicProviderConfig = { ...textA, id: 'text-b', name: '文本 B' }
+  const imageA: PublicProviderConfig = {
+    id: 'img-a',
+    kind: 'image',
+    protocol: 'openai-images',
+    name: '图片 A',
+    baseUrl: 'https://a.example/v1',
+    model: 'm',
+    defaultSize: '1024x1024',
+    hasApiKey: true
+  }
+  const imageB: PublicProviderConfig = { ...imageA, id: 'img-b', name: '图片 B' }
+
+  function withoutProjectProviders(): ProjectState {
+    const s = projectWithPrompts()
+    s.settings = {}
+    return s
+  }
+
+  it('generates prompts with the first text provider when no project setting or default is configured', async () => {
+    const t = setup(withoutProjectProviders(), { providers: [imageA, textA, textB] })
+    await openProject(t.store)
+    await t.controller.generatePrompts()
+    expect(t.promptCalls).toHaveLength(1)
+    expect(t.promptCalls[0].providerId).toBe('text-a')
+    expect(t.store.getState().currentProject!.promptRun).toEqual({ status: 'idle' })
+  })
+
+  it('generates images with the first image provider when no project setting or default is configured', async () => {
+    const t = setup(withoutProjectProviders(), { providers: [textA, imageA, imageB] })
+    await openProject(t.store)
+    const res = await t.controller.generateImages()
+    expect(res).toEqual({})
+    expect(t.imageCalls.map((c) => c.providerId)).toEqual(['img-a', 'img-a', 'img-a'])
+    expect(t.store.getState().currentProject!.groups.every((g) => g.status === 'ready')).toBe(true)
+  })
+
+  it('ignores project settings that reference deleted providers', async () => {
+    const s = projectWithPrompts()
+    s.settings = { textProviderId: 'deleted-text', imageProviderId: 'deleted-image' }
+    const t = setup(s, { providers: [textA, imageA] })
+    await openProject(t.store)
+    await t.controller.generatePrompts()
+    await t.controller.generateImages()
+    expect(t.promptCalls[0].providerId).toBe('text-a')
+    expect(t.imageCalls.map((c) => c.providerId)).toEqual(['img-a', 'img-a', 'img-a'])
+  })
+
+  it('prefers an explicit project setting, then the default, then the first provider', async () => {
+    const s = projectWithPrompts()
+    s.settings = { textProviderId: 'deleted-text' }
+    const t = setup(s, { defaultTextProviderId: 'text-b', providers: [textA, textB] })
+    await openProject(t.store)
+    await t.controller.generatePrompts()
+    expect(t.promptCalls[0].providerId).toBe('text-b')
+    t.store
+      .getState()
+      .updateState((p) => ({ ...p, settings: { ...p.settings, textProviderId: 'text-a' } }))
+    await t.controller.generatePrompts()
+    expect(t.promptCalls[1].providerId).toBe('text-a')
+  })
+})
+
+describe('workspace controller: gif stale flag while encoding', () => {
+  function withExistingGif(state: ProjectState, stale: boolean): ProjectState {
+    state.gif = { ...state.gif, status: 'ready', file: asset('old-gif', 'exports/old.gif'), stale }
+    return state
+  }
+
+  it('marks the new gif stale when content changes while encoding', async () => {
+    const t = setup(withExistingGif(composableState(), false))
+    await openProject(t.store)
+    let release!: (v: Uint8Array) => void
+    t.setEncodeGifBytes(
+      () =>
+        new Promise<Uint8Array>((resolve) => {
+          release = resolve
+        })
+    )
+    const running = t.controller.encodeGif()
+    await tick(5)
+    expect(t.store.getState().currentProject!.gif.status).toBe('encoding')
+    // 编码进行中修改了选图内容
+    expect(t.controller.toggleTile(0, 0)).toEqual({ ok: true })
+    expect(t.store.getState().currentProject!.gif.stale).toBe(true)
+
+    release(new Uint8Array([0x47, 0x49, 0x46]))
+    await running
+    const gif = t.store.getState().currentProject!.gif
+    expect(gif.status).toBe('ready')
+    expect(gif.file?.path).toBe('exports/gif-1.gif')
+    expect(gif.stale).toBe(true)
+  })
+
+  it('marks the new gif stale when content changes while the first encode (no previous file) is running', async () => {
+    const t = setup(composableState())
+    await openProject(t.store)
+    expect(t.store.getState().currentProject!.gif.file).toBeUndefined()
+    let release!: (v: Uint8Array) => void
+    t.setEncodeGifBytes(
+      () =>
+        new Promise<Uint8Array>((resolve) => {
+          release = resolve
+        })
+    )
+    const running = t.controller.encodeGif()
+    await tick(5)
+    expect(t.controller.toggleTile(1, 2)).toEqual({ ok: true })
+    release(new Uint8Array([0x47, 0x49, 0x46]))
+    await running
+    const gif = t.store.getState().currentProject!.gif
+    expect(gif.status).toBe('ready')
+    expect(gif.stale).toBe(true)
+  })
+
+  it('keeps the stale flag when re-encoding an outdated gif fails', async () => {
+    const t = setup(withExistingGif(composableState(), true))
+    await openProject(t.store)
+    t.setEncodeGifBytes(async () => {
+      throw new Error('编码失败')
+    })
+    await t.controller.encodeGif()
+    const gif = t.store.getState().currentProject!.gif
+    expect(gif.status).toBe('failed')
+    expect(gif.error).toBe('编码失败')
+    expect(gif.file?.path).toBe('exports/old.gif')
+    expect(gif.stale).toBe(true)
+  })
+
+  it('keeps the stale flag when re-encoding an outdated gif is cancelled', async () => {
+    const t = setup(withExistingGif(composableState(), true))
+    await openProject(t.store)
+    let release!: (v: Uint8Array) => void
+    t.setEncodeGifBytes(
+      () =>
+        new Promise<Uint8Array>((resolve) => {
+          release = resolve
+        })
+    )
+    const running = t.controller.encodeGif()
+    await tick(5)
+    await t.controller.cancelGif()
+    release(new Uint8Array([0x47, 0x49, 0x46]))
+    await running
+    await tick(5)
+    const gif = t.store.getState().currentProject!.gif
+    expect(gif.status).toBe('failed')
+    expect(gif.error).toBe('已取消')
+    expect(gif.stale).toBe(true)
+  })
+
+  it('clears the stale flag after successfully re-encoding an outdated gif', async () => {
+    const t = setup(withExistingGif(composableState(), true))
+    await openProject(t.store)
+    await t.controller.encodeGif()
+    const gif = t.store.getState().currentProject!.gif
+    expect(gif.status).toBe('ready')
+    expect(gif.file?.path).toBe('exports/gif-1.gif')
+    expect(gif.stale).toBe(false)
+  })
+})
+
+describe('createControllerHandle (React StrictMode lifecycle)', () => {
+  it('keeps the returned controller working after mount → unmount → mount and disposes each instance once', () => {
+    const log: string[] = []
+    let seq = 0
+    const handle = createControllerHandle(() => {
+      const id = ++seq
+      const own = {
+        toggleTile: () => {
+          log.push(`toggle:${id}`)
+          return { ok: true }
+        },
+        dispose: () => {
+          log.push(`dispose:${id}`)
+        }
+      }
+      return new Proxy(own as unknown as WorkspaceController, {
+        get(target, prop, receiver) {
+          if (prop in target) return Reflect.get(target, prop, receiver)
+          return () => {
+            log.push(`${String(prop)}:${id}`)
+            return undefined
+          }
+        }
+      })
+    })
+
+    handle.mount()
+    handle.unmount() // StrictMode 模拟卸载
+    handle.mount() // StrictMode 再次挂载
+    expect(handle.controller.toggleTile(0, 1)).toEqual({ ok: true })
+    handle.unmount()
+
+    expect(log).toEqual(['dispose:1', 'toggle:2', 'dispose:2'])
+  })
+
+  it('is a safe no-op before mount and after unmount', async () => {
+    const log: string[] = []
+    const handle = createControllerHandle(() => {
+      log.push('create')
+      return new Proxy({} as WorkspaceController, {
+        get: (_target, prop) => () => {
+          log.push(String(prop))
+          return undefined
+        }
+      })
+    })
+    await expect(handle.controller.generatePrompts()).resolves.toBeUndefined()
+    expect(handle.controller.toggleTile(0, 1)).toEqual({ ok: false })
+    expect(log).toEqual([])
+    handle.mount()
+    handle.unmount()
+    expect(log).toEqual(['create', 'dispose'])
   })
 })

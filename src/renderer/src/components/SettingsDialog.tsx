@@ -10,6 +10,7 @@ import { isSquareSize } from '@shared/schemas'
 import { getBridge, ipcErrorMessage } from '../lib/bridge'
 import { cn } from '../lib/cn'
 import { useSettingsStore } from '../stores/settings-store'
+import { buildSettingsSavePayload } from './settings-payload'
 import { Button, IconButton } from './ui/Button'
 import { Badge, Field, InlineError } from './ui/Field'
 import { Modal } from './ui/Modal'
@@ -206,11 +207,11 @@ export function SettingsDialog({
     setSaving(true)
     setError(undefined)
     try {
-      const payload: ProviderSaveInput = {
-        providers: drafts.map(toProviderInput),
-        ...(defaultTextId ? { defaultTextProviderId: defaultTextId } : {}),
-        ...(defaultImageId ? { defaultImageProviderId: defaultImageId } : {})
-      }
+      const payload: ProviderSaveInput = buildSettingsSavePayload(
+        drafts.map(toProviderInput),
+        defaultTextId,
+        defaultImageId
+      )
       await getBridge().settings.save(payload)
       const fresh = await getBridge().settings.getPublic()
       setSettings(fresh)

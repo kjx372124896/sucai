@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { Sparkles, Square, Wand2 } from 'lucide-react'
 import type { ProjectState, PromptDraft } from '@shared/contracts'
+import { resolveProviderId } from '../../lib/provider-resolution'
 import {
   useSettingsStore,
   type PublicImageProvider,
@@ -35,32 +36,19 @@ export function PromptPanel({
   onCancelPrompts,
   onPromptChange
 }: PromptPanelProps): React.JSX.Element {
-  const allProviders = useSettingsStore((s) => s.settings.providers)
+  const settings = useSettingsStore((s) => s.settings)
   const textProviders = useMemo(
-    () => allProviders.filter((p): p is PublicTextProvider => p.kind === 'text'),
-    [allProviders]
+    () => settings.providers.filter((p): p is PublicTextProvider => p.kind === 'text'),
+    [settings.providers]
   )
   const imageProviders = useMemo(
-    () => allProviders.filter((p): p is PublicImageProvider => p.kind === 'image'),
-    [allProviders]
+    () => settings.providers.filter((p): p is PublicImageProvider => p.kind === 'image'),
+    [settings.providers]
   )
-  const defaultText = useSettingsStore((s) => s.settings.defaultTextProviderId)
-  const defaultImage = useSettingsStore((s) => s.settings.defaultImageProviderId)
 
-  const textValue =
-    state.settings.textProviderId &&
-    textProviders.some((p) => p.id === state.settings.textProviderId)
-      ? state.settings.textProviderId
-      : defaultText && textProviders.some((p) => p.id === defaultText)
-        ? defaultText
-        : (textProviders[0]?.id ?? '')
-  const imageValue =
-    state.settings.imageProviderId &&
-    imageProviders.some((p) => p.id === state.settings.imageProviderId)
-      ? state.settings.imageProviderId
-      : defaultImage && imageProviders.some((p) => p.id === defaultImage)
-        ? defaultImage
-        : (imageProviders[0]?.id ?? '')
+  // 与控制器共用同一解析规则（项目选择 → 默认 → 第一个供应商），下拉框显示的就是实际会用的模型
+  const textValue = resolveProviderId('text', state.settings.textProviderId, settings) ?? ''
+  const imageValue = resolveProviderId('image', state.settings.imageProviderId, settings) ?? ''
 
   const generating = state.promptRun.status === 'generating'
   const hasRefs = state.productRefs.length > 0

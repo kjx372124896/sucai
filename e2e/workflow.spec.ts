@@ -101,8 +101,7 @@ async function configureMockProviders(page: Page, mock: MockProvider): Promise<v
   await page.fill('#provider-1-baseUrl', `${mock.url}/v1`)
   await page.fill('#provider-1-model', 'mock-image')
   await page.fill('#provider-1-apiKey', 'sk-e2e-image')
-  await page.selectOption('#default-text-provider', { index: 1 })
-  await page.selectOption('#default-image-provider', { index: 1 })
+  // 故意不选择「默认文本/图片模型」：验证未设置默认值时回退到同类型第一个供应商（C1 回归）
   await dialog.getByRole('button', { name: '保存设置' }).click()
   await expect(dialog).toBeHidden({ timeout: 15_000 })
 }

@@ -48,6 +48,17 @@ export function registerIpc(ctx: IpcContext): void {
   ): void {
     ipcMain.removeHandler(channel)
     ipcMain.handle(channel, async (event, payload) => {
+      // 只接受主窗口主文档发来的请求（防止被替换/嵌入的其它文档调用预加载桥）
+      const win = ctx.getWindow()
+      if (
+        !win ||
+        win.isDestroyed() ||
+        event.sender !== win.webContents ||
+        !event.senderFrame ||
+        event.senderFrame !== win.webContents.mainFrame
+      ) {
+        throw new Error('拒绝来自不受信任页面的请求')
+      }
       const data = validateIpcInput<T>(channel, payload)
       return fn(data, event)
     })
