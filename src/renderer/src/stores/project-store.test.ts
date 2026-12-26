@@ -258,4 +258,27 @@ describe('renderer project store', () => {
     await tick(20)
     expect(fake.saves).toHaveLength(0)
   })
+  it('coalesces synchronous immediate updates into one save with the latest state', async () => {
+    const fake = createFakeBridge([readyState()])
+    const store = createProjectStore(fake.bridge, { debounceMs: 10_000 })
+    await store.getState().openProject('p1')
+    for (const i of [0, 1, 2]) {
+      store.getState().updateState(
+        (p) => ({
+          ...p,
+          groups: p.groups.map((g, gi) =>
+            gi === i ? { ...g, status: 'generating' as const } : g
+          ) as ProjectState['groups']
+        }),
+        { immediate: true }
+      )
+    }
+    await tick(5)
+    expect(fake.saves).toHaveLength(1)
+    expect(fake.saves[0].state.groups.map((g) => g.status)).toEqual([
+      'generating',
+      'generating',
+      'generating'
+    ])
+  })
 })

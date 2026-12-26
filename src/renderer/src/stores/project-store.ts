@@ -56,14 +56,15 @@ export function createProjectStore(
     function scheduleSave(immediate: boolean): void {
       if (!get().currentProject) return
       clearTimer()
-      if (immediate) {
-        void flushSave()
-        return
-      }
-      saveTimer = setTimeout(() => {
-        saveTimer = null
-        void flushSave()
-      }, debounceMs)
+      // immediate 也放到下一个宏任务：同一轮里连续发生的多次状态变化（如 3 组同时开始生成）
+      // 会合并为一次保存，避免只落盘了中间快照
+      saveTimer = setTimeout(
+        () => {
+          saveTimer = null
+          void flushSave()
+        },
+        immediate ? 0 : debounceMs
+      )
     }
 
     async function flushSave(): Promise<void> {

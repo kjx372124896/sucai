@@ -121,51 +121,53 @@ textarea {
   scrollbar-color: var(--wb-border-strong) transparent;
 }
 
-.wb-card {
-  background: var(--wb-surface);
-  border: 1px solid var(--wb-border);
-  border-radius: var(--wb-radius);
-  box-shadow: var(--wb-shadow-sm);
-}
+@layer components {
+  .wb-card {
+    background: var(--wb-surface);
+    border: 1px solid var(--wb-border);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow-sm);
+  }
 
-.wb-input {
-  width: 100%;
-  border: 1px solid var(--wb-border);
-  border-radius: var(--wb-radius-sm);
-  background: var(--wb-surface);
-  color: var(--wb-text);
-  padding: 6px 10px;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.45;
-  transition:
-    border-color 0.12s ease,
-    box-shadow 0.12s ease;
-}
+  .wb-input {
+    width: 100%;
+    border: 1px solid var(--wb-border);
+    border-radius: var(--wb-radius-sm);
+    background: var(--wb-surface);
+    color: var(--wb-text);
+    padding: 6px 10px;
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.45;
+    transition:
+      border-color 0.12s ease,
+      box-shadow 0.12s ease;
+  }
 
-.wb-input::placeholder {
-  color: var(--wb-text-faint);
-}
+  .wb-input::placeholder {
+    color: var(--wb-text-faint);
+  }
 
-.wb-input:hover {
-  border-color: var(--wb-border-strong);
-}
+  .wb-input:hover {
+    border-color: var(--wb-border-strong);
+  }
 
-.wb-input:focus {
-  outline: none;
-  border-color: var(--wb-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 22%, transparent);
-}
+  .wb-input:focus {
+    outline: none;
+    border-color: var(--wb-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 22%, transparent);
+  }
 
-.wb-input:disabled {
-  background: var(--wb-surface-2);
-  color: var(--wb-text-muted);
-  cursor: not-allowed;
-}
+  .wb-input:disabled {
+    background: var(--wb-surface-2);
+    color: var(--wb-text-muted);
+    cursor: not-allowed;
+  }
 
-textarea.wb-input {
-  resize: vertical;
-  min-height: 84px;
+  textarea.wb-input {
+    resize: vertical;
+    min-height: 84px;
+  }
 }
 
 .wb-checkbox {

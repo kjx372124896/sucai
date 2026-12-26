@@ -1,0 +1,52 @@
+appId: com.yingce.image-workbench
+productName: 图片工作台
+copyright: Copyright © 2026 image-workbench
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - out/**
+  - package.json
+  - '!node_modules/**'
+
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: image-workbench-${version}-${arch}-${target}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 图片工作台
+  artifactName: image-workbench-${version}-setup.${ext}
+
+portable:
+  artifactName: image-workbench-${version}-portable.${ext}
+
+mac:
+  icon: build/icon.png
+  category: public.app-category.graphics-design
+  target:
+    - dmg
+
+linux:
+  icon: build/icon.png
+  category: Graphics
+  target:
+    - AppImage

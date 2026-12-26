@@ -1,9 +1,10 @@
+import { useMemo } from 'react'
 import { Sparkles, Square, Wand2 } from 'lucide-react'
 import type { ProjectState, PromptDraft } from '@shared/contracts'
 import {
-  selectImageProviders,
-  selectTextProviders,
-  useSettingsStore
+  useSettingsStore,
+  type PublicImageProvider,
+  type PublicTextProvider
 } from '../../stores/settings-store'
 import { Button } from '../ui/Button'
 import { Field, InlineError, SectionHeading } from '../ui/Field'
@@ -34,8 +35,15 @@ export function PromptPanel({
   onCancelPrompts,
   onPromptChange
 }: PromptPanelProps): React.JSX.Element {
-  const textProviders = useSettingsStore(selectTextProviders)
-  const imageProviders = useSettingsStore(selectImageProviders)
+  const allProviders = useSettingsStore((s) => s.settings.providers)
+  const textProviders = useMemo(
+    () => allProviders.filter((p): p is PublicTextProvider => p.kind === 'text'),
+    [allProviders]
+  )
+  const imageProviders = useMemo(
+    () => allProviders.filter((p): p is PublicImageProvider => p.kind === 'image'),
+    [allProviders]
+  )
   const defaultText = useSettingsStore((s) => s.settings.defaultTextProviderId)
   const defaultImage = useSettingsStore((s) => s.settings.defaultImageProviderId)
 

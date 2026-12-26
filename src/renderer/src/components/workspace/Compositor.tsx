@@ -88,7 +88,10 @@ export function Compositor({
   const { bitmaps, failed, pending } = useDecodedImages(urls)
 
   const templateSize: Size = resolved.ok ? resolved.templateSize : { width: 1, height: 1 }
-  const displayW = Math.max(180, Math.min(boxWidth, 640))
+  const maxHeightPx = typeof window !== 'undefined' ? Math.round(window.innerHeight * 0.56) : 480
+  const aspectRatio =
+    templateSize.width > 0 && templateSize.height > 0 ? templateSize.width / templateSize.height : 1
+  const displayW = Math.max(160, Math.min(boxWidth, 640, maxHeightPx * aspectRatio))
   const displayH =
     templateSize.width > 0 ? (displayW * templateSize.height) / templateSize.width : 1
   const transformsKey = resolved.ok ? JSON.stringify(resolved.transforms) : ''

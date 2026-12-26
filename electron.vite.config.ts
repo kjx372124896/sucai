@@ -5,14 +5,16 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   main: {
+    build: {
+      // 主进程也打包 zod / image-size 等依赖，安装包只含 out/，无需携带 node_modules
+      externalizeDeps: false,
+      rollupOptions: {
+        input: { index: resolve(__dirname, 'src/main/index.ts') }
+      }
+    },
     resolve: {
       alias: {
         '@shared': resolve(__dirname, 'src/shared')
-      }
-    },
-    build: {
-      rollupOptions: {
-        input: { index: resolve(__dirname, 'src/main/index.ts') }
       }
     }
   },
