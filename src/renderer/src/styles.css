@@ -1,37 +1,85 @@
 @import 'tailwindcss';
 
 :root {
-  color-scheme: light dark;
-  --wb-bg: #f6f6f4;
+  color-scheme: light;
+  --wb-bg: #f4f3ef;
   --wb-surface: #ffffff;
-  --wb-surface-2: #efefec;
-  --wb-border: #dcdcd6;
-  --wb-text: #1c1c1a;
-  --wb-text-muted: #6b6b66;
-  --wb-primary: #2f6f5e;
+  --wb-surface-2: #efeee9;
+  --wb-surface-3: #e6e4dd;
+  --wb-border: #dcdad2;
+  --wb-border-strong: #c4c1b6;
+  --wb-text: #1d1e1b;
+  --wb-text-muted: #6d6e67;
+  --wb-text-faint: #92938b;
+  --wb-primary: #1f6f5c;
+  --wb-primary-hover: #185a4a;
   --wb-primary-contrast: #ffffff;
-  --wb-success: #2e7d32;
-  --wb-warning: #b26a00;
-  --wb-danger: #c62828;
+  --wb-primary-soft: #e2f0eb;
+  --wb-success: #2c7a3f;
+  --wb-success-soft: #e3f1e5;
+  --wb-warning: #9a5b00;
+  --wb-warning-soft: #fbf0dc;
+  --wb-danger: #b5322b;
+  --wb-danger-soft: #fbe6e3;
+  --wb-guide: #ffcf4a;
   --wb-radius: 10px;
-  --wb-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 16px rgb(0 0 0 / 0.06);
+  --wb-radius-sm: 7px;
+  --wb-shadow: 0 1px 2px rgb(20 20 15 / 0.06), 0 8px 24px rgb(20 20 15 / 0.08);
+  --wb-shadow-sm: 0 1px 2px rgb(20 20 15 / 0.07);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --wb-bg: #17181a;
-    --wb-surface: #222427;
-    --wb-surface-2: #2b2e32;
-    --wb-border: #3a3d42;
-    --wb-text: #ecece8;
-    --wb-text-muted: #9a9c9f;
-    --wb-primary: #4fa58d;
-    --wb-primary-contrast: #0d1512;
-    --wb-success: #66bb6a;
-    --wb-warning: #e0a030;
-    --wb-danger: #ef6c6c;
-    --wb-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 16px rgb(0 0 0 / 0.35);
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --wb-bg: #151614;
+    --wb-surface: #1f211e;
+    --wb-surface-2: #282b27;
+    --wb-surface-3: #333730;
+    --wb-border: #383b35;
+    --wb-border-strong: #4c5047;
+    --wb-text: #eceae2;
+    --wb-text-muted: #a3a399;
+    --wb-text-faint: #7c7d74;
+    --wb-primary: #4da88f;
+    --wb-primary-hover: #5fbb9f;
+    --wb-primary-contrast: #0c1613;
+    --wb-primary-soft: #1d3630;
+    --wb-success: #6cc07c;
+    --wb-success-soft: #1e3322;
+    --wb-warning: #e2a441;
+    --wb-warning-soft: #3a2d17;
+    --wb-danger: #ef7a72;
+    --wb-danger-soft: #3d1f1d;
+    --wb-guide: #ffd45e;
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.4);
+    --wb-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
   }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --wb-bg: #151614;
+  --wb-surface: #1f211e;
+  --wb-surface-2: #282b27;
+  --wb-surface-3: #333730;
+  --wb-border: #383b35;
+  --wb-border-strong: #4c5047;
+  --wb-text: #eceae2;
+  --wb-text-muted: #a3a399;
+  --wb-text-faint: #7c7d74;
+  --wb-primary: #4da88f;
+  --wb-primary-hover: #5fbb9f;
+  --wb-primary-contrast: #0c1613;
+  --wb-primary-soft: #1d3630;
+  --wb-success: #6cc07c;
+  --wb-success-soft: #1e3322;
+  --wb-warning: #e2a441;
+  --wb-warning-soft: #3a2d17;
+  --wb-danger: #ef7a72;
+  --wb-danger-soft: #3d1f1d;
+  --wb-guide: #ffd45e;
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.4);
+  --wb-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
 }
 
 html,
@@ -52,8 +100,10 @@ body {
     -apple-system,
     sans-serif;
   font-size: 14px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  overflow: hidden;
 }
 
 input,
@@ -64,4 +114,71 @@ textarea {
 :focus-visible {
   outline: 2px solid var(--wb-primary);
   outline-offset: 2px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--wb-border-strong) transparent;
+}
+
+.wb-card {
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-border);
+  border-radius: var(--wb-radius);
+  box-shadow: var(--wb-shadow-sm);
+}
+
+.wb-input {
+  width: 100%;
+  border: 1px solid var(--wb-border);
+  border-radius: var(--wb-radius-sm);
+  background: var(--wb-surface);
+  color: var(--wb-text);
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.wb-input::placeholder {
+  color: var(--wb-text-faint);
+}
+
+.wb-input:hover {
+  border-color: var(--wb-border-strong);
+}
+
+.wb-input:focus {
+  outline: none;
+  border-color: var(--wb-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 22%, transparent);
+}
+
+.wb-input:disabled {
+  background: var(--wb-surface-2);
+  color: var(--wb-text-muted);
+  cursor: not-allowed;
+}
+
+textarea.wb-input {
+  resize: vertical;
+  min-height: 84px;
+}
+
+.wb-checkbox {
+  accent-color: var(--wb-primary);
+  width: 15px;
+  height: 15px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
 }

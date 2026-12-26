@@ -23,6 +23,8 @@ export default defineConfig({
       }
     },
     build: {
+      // 沙箱化的 preload 不能 require 第三方模块，必须把依赖（zod 等）打进产物
+      externalizeDeps: false,
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/preload/index.ts') }
       }
