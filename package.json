@@ -1,7 +1,7 @@
 {
   "name": "image-workbench",
   "productName": "图片工作台",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "图片工作台（买家秀合成）桌面应用",
   "private": true,
   "main": "./out/main/index.js",
