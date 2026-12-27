@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -83,6 +83,102 @@ describe('project-store', () => {
     await store.save(p.id, { ...p, groups: 'broken' } as never)
     const opened = await store.open(p.id)
     expect(opened.groups).toHaveLength(3)
+  })
+
+  it('records the latest generated gif as the template cover summary', async () => {
+    const p = await store.create('动图封面')
+    const gif = (id: string) => ({
+      id,
+      path: `exports/${id}.gif`,
+      name: `${id}.gif`,
+      mimeType: 'image/gif',
+      width: 750,
+      height: 1190,
+      bytes: 100
+    })
+    const historyEntry = (id: string, savedAt: string) => ({
+      id: `hist-${id}`,
+      label: '',
+      savedAt,
+      file: gif(id),
+      width: 750,
+      height: 1190,
+      frameDurationMs: 2000 as const,
+      outputLongEdge: 1600 as const
+    })
+
+    // 没有 GIF 时没有动图封面
+    expect((await store.list())[0].gifCover).toBeUndefined()
+
+    // 历史记录最新在前：取第一张（最后一次生成）作为封面
+    await store.save(p.id, {
+      ...p,
+      gif: { ...p.gif, status: 'ready', file: gif('g2'), width: 750, height: 1190 },
+      gifHistory: [
+        historyEntry('g2', '2026-01-02T00:00:00.000Z'),
+        historyEntry('g1', '2026-01-01T00:00:00.000Z')
+      ]
+    })
+    expect((await store.list())[0].gifCover).toEqual({
+      path: 'exports/g2.gif',
+      width: 750,
+      height: 1190,
+      version: 'g2'
+    })
+
+    // 清空本轮后 gif 文件清空但历史保留，封面仍是最后一次生成的那张
+    await store.save(p.id, {
+      ...p,
+      gif: { ...p.gif, status: 'idle', file: undefined },
+      gifHistory: [historyEntry('g2', '2026-01-02T00:00:00.000Z')]
+    })
+    expect((await store.list())[0].gifCover?.path).toBe('exports/g2.gif')
+
+    // 旧数据没有历史记录时退回当前合成的 GIF 文件
+    await store.save(p.id, {
+      ...p,
+      gif: { ...p.gif, status: 'ready', file: gif('legacy'), width: 480, height: 640 },
+      gifHistory: []
+    })
+    expect((await store.list())[0].gifCover).toEqual({
+      path: 'exports/legacy.gif',
+      width: 480,
+      height: 640,
+      version: 'legacy'
+    })
+  })
+
+  it('hydrates gifCover from project.json for legacy index entries', async () => {
+    const p = await store.create('旧索引')
+    const file = {
+      id: 'g-old',
+      path: 'exports/g-old.gif',
+      name: 'g-old.gif',
+      mimeType: 'image/gif',
+      width: 750,
+      height: 1190,
+      bytes: 100
+    }
+    await store.save(p.id, {
+      ...p,
+      gif: { ...p.gif, status: 'ready', file, width: 750, height: 1190 },
+      gifHistory: []
+    })
+    // 模拟旧版本写出的 index.json：没有 gifCover 字段
+    const indexPath = join(dir, 'projects', 'index.json')
+    const index = JSON.parse(await readFile(indexPath, 'utf8')) as {
+      projects: Array<Record<string, unknown>>
+    }
+    for (const item of index.projects) delete item.gifCover
+    await writeFile(indexPath, JSON.stringify(index), 'utf8')
+
+    const list = await store.list()
+    expect(list[0].gifCover).toEqual({
+      path: 'exports/g-old.gif',
+      width: 750,
+      height: 1190,
+      version: 'g-old'
+    })
   })
 
   it('serializes concurrent saves so the last one wins', async () => {

@@ -568,6 +568,19 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await expect(page.getByTestId('feature-gif')).toBeVisible()
     await page.getByTestId('feature-gif').click()
     await expect(page.getByTestId('template-card')).toHaveCount(1)
+    // 模板卡片封面直接展示最后一次生成的成品 GIF，并自动播放（已解码出自然尺寸）
+    const restartCover = page.getByTestId('template-card-gif')
+    await expect(restartCover).toBeVisible()
+    await expect
+      .poll(
+        async () =>
+          restartCover.evaluate(
+            (img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0
+          ),
+        { timeout: 15_000 }
+      )
+      .toBe(true)
+    expect(await restartCover.getAttribute('src')).toContain(gifName)
     await page.getByRole('button', { name: '打开模板 E2E 买家秀项目' }).click()
     await expect(page.getByTestId('workflow')).toBeVisible()
     await expect(page.getByTestId('step-nav-3')).toHaveAttribute('aria-current', 'step', {
@@ -768,6 +781,23 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     /* 15. 左上角「返回上一级」：操作页 → 模板列表 → 图标首页 */
     await page.getByTestId('back-button').click()
     await expect(page.getByTestId('template-card')).toHaveCount(1)
+    // 封面更新为最后一次生成的成品 GIF（newEntry），卡片封面为契合 GIF 尺寸的竖版比例（480×640）
+    const coverImg = page.getByTestId('template-card-gif')
+    await expect(coverImg).toBeVisible()
+    await expect
+      .poll(
+        async () =>
+          coverImg.evaluate(
+            (img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0
+          ),
+        { timeout: 15_000 }
+      )
+      .toBe(true)
+    expect(await coverImg.getAttribute('src')).toContain(newEntry.file.name)
+    const coverBox = await coverImg.boundingBox()
+    expect(coverBox).not.toBeNull()
+    expect(coverBox!.height).toBeGreaterThan(coverBox!.width)
+    expect(Math.abs(coverBox!.width / coverBox!.height - 480 / 640)).toBeLessThan(0.02)
     await page.getByTestId('back-to-launcher').click()
     await expect(page.getByTestId('feature-gif')).toBeVisible()
   } finally {

@@ -52,12 +52,24 @@ export type TaskUpdate = {
 /* 跨进程共享的传输类型                                                   */
 /* ------------------------------------------------------------------ */
 
+/** 模板最新一次生成的成品 GIF，用于首页模板卡片的动图封面。 */
+export type ProjectGifCover = {
+  /** 相对项目目录的路径（exports/xxx.gif） */
+  path: string
+  width: number
+  height: number
+  /** 用于绕过图片缓存（GIF 文件 id） */
+  version: string
+}
+
 export type ProjectSummary = {
   id: string
   name: string
   createdAt: string
   updatedAt: string
   coverPath?: string
+  /** 最后一次生成的成品 GIF；模板还没有生成过 GIF 时缺省 */
+  gifCover?: ProjectGifCover
 }
 
 export type ImportedImage = { asset: MediaAsset; sha256: string }

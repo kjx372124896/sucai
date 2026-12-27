@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowLeft, FolderOpen, Images, Plus, Settings, Trash2 } from 'lucide-react'
+import { ArrowLeft, FolderOpen, Images, Play, Plus, Settings, Trash2 } from 'lucide-react'
 import type { ProjectSummary } from '@shared/ipc-contract'
 import { mediaUrl } from '../lib/media'
 import { useProjectStore } from '../stores/project-store'
 import { Button, IconButton } from './ui/Button'
 import { InlineError } from './ui/Field'
 import { ConfirmDialog } from './ui/Modal'
+
+/** 还没有成品 GIF 的模板用竖版比例占位（与默认 750×1190 成品 GIF 一致）。 */
+const DEFAULT_COVER_ASPECT = 750 / 1190
 
 function formatTime(iso: string): string {
   const d = new Date(iso)
@@ -17,6 +20,83 @@ function formatTime(iso: string): string {
     hour: '2-digit',
     minute: '2-digit'
   })
+}
+
+/**
+ * 模板卡片：封面展示该模板最后一次生成的成品 GIF（竖版比例贴合 GIF 尺寸），随 GIF 自动播放。
+ * 还没有生成过 GIF 或动图加载失败时显示竖版占位。
+ */
+function TemplateCard({
+  project,
+  busy,
+  onOpen,
+  onDelete
+}: {
+  project: ProjectSummary
+  busy: boolean
+  onOpen: () => void
+  onDelete: () => void
+}): React.JSX.Element {
+  const cover = project.gifCover
+  const [failed, setFailed] = useState(false)
+  const showGif = Boolean(cover) && !failed
+  const aspectRatio =
+    cover && cover.width > 0 && cover.height > 0
+      ? `${cover.width} / ${cover.height}`
+      : String(DEFAULT_COVER_ASPECT)
+
+  return (
+    <li className="wb-card group flex flex-col overflow-hidden" data-testid="template-card">
+      <button
+        type="button"
+        onClick={onOpen}
+        disabled={busy}
+        style={{ aspectRatio }}
+        className="relative block w-full overflow-hidden bg-[var(--wb-surface-2)] text-left focus-visible:outline-offset-[-2px]"
+        aria-label={`打开模板 ${project.name}`}
+      >
+        {showGif && cover ? (
+          <>
+            <img
+              src={`${mediaUrl(project.id, cover.path)}?v=${encodeURIComponent(cover.version)}`}
+              alt={`${project.name} 最新成品动图`}
+              loading="lazy"
+              decoding="async"
+              data-testid="template-card-gif"
+              className="h-full w-full object-contain transition-transform duration-200 group-hover:scale-[1.02]"
+              onError={() => setFailed(true)}
+            />
+            <span className="pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-white backdrop-blur-sm">
+              <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+              GIF
+            </span>
+          </>
+        ) : (
+          <span className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center text-[var(--wb-text-faint)]">
+            <Images className="h-8 w-8" aria-hidden="true" />
+            <span className="text-[11px] leading-relaxed">
+              {cover && failed ? '动图加载失败' : '生成 GIF 后在此显示成品动图'}
+            </span>
+          </span>
+        )}
+      </button>
+      <div className="flex items-center gap-2 border-t border-[var(--wb-border)] px-3 py-2.5">
+        <button type="button" onClick={onOpen} disabled={busy} className="min-w-0 flex-1 text-left">
+          <div className="truncate text-sm font-medium text-[var(--wb-text)]">{project.name}</div>
+          <div className="text-[11px] text-[var(--wb-text-muted)]">
+            更新于 {formatTime(project.updatedAt)}
+          </div>
+        </button>
+        <IconButton
+          label={`删除模板 ${project.name}`}
+          onClick={onDelete}
+          className="hover:bg-[var(--wb-danger-soft)] hover:text-[var(--wb-danger)]"
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+        </IconButton>
+      </div>
+    </li>
+  )
 }
 
 export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }): React.JSX.Element {
@@ -67,7 +147,7 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
               图片工作台 · 动图模板
             </div>
             <div className="text-[11px] leading-tight text-[var(--wb-text-muted)]">
-              一个模板可反复用于不同商品：选模板或新建模板
+              一个模板可反复用于不同商品，卡片封面为该模板最近一次生成的成品动图
             </div>
           </div>
         </div>
@@ -135,61 +215,17 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
             </div>
           ) : (
             <ul
-              className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+              className="mt-4 grid grid-cols-2 items-start gap-4 sm:grid-cols-3 lg:grid-cols-4"
               aria-label="模板列表"
             >
               {projects.map((p) => (
-                <li
+                <TemplateCard
                   key={p.id}
-                  className="wb-card group flex flex-col overflow-hidden"
-                  data-testid="template-card"
-                >
-                  <button
-                    type="button"
-                    onClick={() => void openProject(p.id)}
-                    disabled={busy}
-                    className="block aspect-[16/9] w-full overflow-hidden bg-[var(--wb-surface-2)] text-left focus-visible:outline-offset-[-2px]"
-                    aria-label={`打开模板 ${p.name}`}
-                  >
-                    {p.coverPath ? (
-                      <img
-                        src={`${mediaUrl(p.id, p.coverPath)}?t=${encodeURIComponent(p.updatedAt)}`}
-                        alt=""
-                        loading="lazy"
-                        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                        onError={(e) => {
-                          e.currentTarget.style.display = 'none'
-                        }}
-                      />
-                    ) : (
-                      <span className="flex h-full w-full items-center justify-center text-[var(--wb-text-faint)]">
-                        <Images className="h-7 w-7" aria-hidden="true" />
-                      </span>
-                    )}
-                  </button>
-                  <div className="flex items-center gap-2 border-t border-[var(--wb-border)] px-3 py-2.5">
-                    <button
-                      type="button"
-                      onClick={() => void openProject(p.id)}
-                      disabled={busy}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <div className="truncate text-sm font-medium text-[var(--wb-text)]">
-                        {p.name}
-                      </div>
-                      <div className="text-[11px] text-[var(--wb-text-muted)]">
-                        更新于 {formatTime(p.updatedAt)}
-                      </div>
-                    </button>
-                    <IconButton
-                      label={`删除模板 ${p.name}`}
-                      onClick={() => setPendingDelete(p)}
-                      className="hover:bg-[var(--wb-danger-soft)] hover:text-[var(--wb-danger)]"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </IconButton>
-                  </div>
-                </li>
+                  project={p}
+                  busy={busy}
+                  onOpen={() => void openProject(p.id)}
+                  onDelete={() => setPendingDelete(p)}
+                />
               ))}
             </ul>
           )}
