@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { History, Trash2 } from 'lucide-react'
+import { History, Maximize2, Trash2 } from 'lucide-react'
 import type { GifHistoryEntry, ProjectState } from '@shared/contracts'
 import type { ActionResult } from '../../hooks/use-workspace-controller'
 import { getBridge, ipcErrorMessage } from '../../lib/bridge'
@@ -8,6 +8,7 @@ import { Button, IconButton } from '../ui/Button'
 import { SectionHeading } from '../ui/Field'
 import { ConfirmDialog } from '../ui/Modal'
 import { toast } from '../ui/Toast'
+import { GifZoomDialog } from './GifZoomDialog'
 
 export type HistoryPanelProps = {
   state: ProjectState
@@ -27,17 +28,26 @@ function formatSavedAt(iso: string): string {
   })
 }
 
+function entryTitle(entry: GifHistoryEntry): string {
+  return entry.label || entry.file.name
+}
+
+function entryMeta(entry: GifHistoryEntry): string {
+  return `${entry.width}×${entry.height} · ${entry.frameDurationMs / 1000} 秒/帧${entry.savedAt ? ` · ${formatSavedAt(entry.savedAt)}` : ''}`
+}
+
 function suggestedGifName(entry: GifHistoryEntry): string {
   const label = entry.label.trim().replace(/\.[^.]+$/, '')
   return label ? `${label}.gif` : entry.file.name
 }
 
 /**
- * 第 4 步「历史记录」：只用卡片展示每次合成完成并自动保存的 GIF。
+ * 第 4 步「历史记录」：只用卡片展示每次合成完成并自动保存的 GIF，点击卡片可放大预览。
  * 每张卡片可另存为或删除记录（删除记录不会删除 exports 目录里的 GIF 文件）。
  */
 export function HistoryPanel({ state, onDeleteHistory }: HistoryPanelProps): React.JSX.Element {
   const [pendingDelete, setPendingDelete] = useState<GifHistoryEntry | null>(null)
+  const [zoomEntry, setZoomEntry] = useState<GifHistoryEntry | null>(null)
 
   const confirmDelete = (): void => {
     const entry = pendingDelete
@@ -65,7 +75,7 @@ export function HistoryPanel({ state, onDeleteHistory }: HistoryPanelProps): Rea
       <SectionHeading
         step="4"
         title="历史记录"
-        description="每次合成 GIF 都会自动保存为一张卡片，最新在前；可另存为或删除记录（删除记录不会删除模板文件夹里的 GIF 文件）。"
+        description="每次合成 GIF 都会自动保存为一张卡片，最新在前；点击卡片可放大预览，可另存为或删除记录（删除记录不会删除模板文件夹里的 GIF 文件）。"
       />
 
       {state.gifHistory.length === 0 ? (
@@ -91,23 +101,33 @@ export function HistoryPanel({ state, onDeleteHistory }: HistoryPanelProps): Rea
               className="wb-card flex flex-col overflow-hidden"
               data-testid="gif-history-item"
             >
-              <div className="flex aspect-[4/5] items-center justify-center overflow-hidden bg-[var(--wb-surface-2)] p-2.5">
+              <button
+                type="button"
+                onClick={() => setZoomEntry(entry)}
+                aria-label={`放大预览 ${entryTitle(entry)}`}
+                title="点击放大"
+                data-testid="gif-history-zoom"
+                className="group relative flex aspect-[4/5] w-full cursor-zoom-in items-center justify-center overflow-hidden bg-[var(--wb-surface-2)] p-2.5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--wb-primary)]"
+              >
                 <img
                   src={`${mediaUrl(state.id, entry.file.path)}?v=${encodeURIComponent(entry.file.id)}`}
-                  alt={entry.label || entry.file.name}
+                  alt={entryTitle(entry)}
                   className="max-h-full max-w-full rounded object-contain shadow-[var(--wb-shadow-sm)]"
                   loading="lazy"
                   data-testid="gif-history-thumb"
                 />
-              </div>
+                <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">
+                  <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                  点击放大
+                </span>
+              </button>
               <div className="flex flex-col gap-2 border-t border-[var(--wb-border)] px-3 py-2.5">
                 <div className="min-w-0">
                   <div className="truncate text-xs font-medium" data-testid="gif-history-label">
-                    {entry.label || entry.file.name}
+                    {entryTitle(entry)}
                   </div>
                   <div className="mt-0.5 text-[11px] text-[var(--wb-text-muted)]">
-                    {entry.width}×{entry.height} · {entry.frameDurationMs / 1000} 秒/帧
-                    {entry.savedAt ? ` · ${formatSavedAt(entry.savedAt)}` : ''}
+                    {entryMeta(entry)}
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -120,7 +140,7 @@ export function HistoryPanel({ state, onDeleteHistory }: HistoryPanelProps): Rea
                     另存为…
                   </Button>
                   <IconButton
-                    label={`删除历史记录 ${entry.label || entry.file.name}`}
+                    label={`删除历史记录 ${entryTitle(entry)}`}
                     onClick={() => setPendingDelete(entry)}
                     data-testid="gif-history-delete"
                     className="hover:bg-[var(--wb-danger-soft)] hover:text-[var(--wb-danger)]"
@@ -134,13 +154,34 @@ export function HistoryPanel({ state, onDeleteHistory }: HistoryPanelProps): Rea
         </ul>
       )}
 
+      {zoomEntry && (
+        <GifZoomDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setZoomEntry(null)
+          }}
+          src={`${mediaUrl(state.id, zoomEntry.file.path)}?v=${encodeURIComponent(zoomEntry.file.id)}`}
+          title={entryTitle(zoomEntry)}
+          meta={entryMeta(zoomEntry)}
+          footer={
+            <>
+              <Button size="sm" variant="secondary" onClick={() => void saveEntryAs(zoomEntry)}>
+                另存为…
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => setZoomEntry(null)}>
+                关闭
+              </Button>
+            </>
+          }
+        />
+      )}
+
       <ConfirmDialog
         open={pendingDelete !== null}
         title="删除历史记录"
         message={
           <>
-            确定删除「
-            <strong>{pendingDelete?.label || pendingDelete?.file.name || '未命名'}</strong>
+            确定删除「<strong>{pendingDelete ? entryTitle(pendingDelete) : ''}</strong>
             」这张卡片吗？只删除记录，对应的 GIF 文件仍保留在模板文件夹的 exports 目录中。
           </>
         }

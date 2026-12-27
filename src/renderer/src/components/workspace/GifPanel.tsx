@@ -1,4 +1,5 @@
-import { AlertTriangle, ExternalLink, Film, Loader2 } from 'lucide-react'
+import { useState } from 'react'
+import { AlertTriangle, ExternalLink, Film, Loader2, Maximize2 } from 'lucide-react'
 import {
   TEMPLATE_ASPECT_ERROR,
   canOpenCompositor,
@@ -10,6 +11,7 @@ import { getBridge, ipcErrorMessage } from '../../lib/bridge'
 import { mediaUrl } from '../../lib/media'
 import { Button } from '../ui/Button'
 import { toast } from '../ui/Toast'
+import { GifZoomDialog } from './GifZoomDialog'
 
 export type GifPanelProps = {
   state: ProjectState
@@ -27,8 +29,8 @@ function formatBytes(bytes?: number): string {
 }
 
 /**
- * 第 3 步右侧「合成参数」面板：帧间隔、合成条件提示与进度、结果预览、另存为。
- * 「清空本轮」与「合成 GIF」按钮位于步骤说明右侧（见 GifMergeStep）；合成成功后自动保存到历史记录。
+ * 第 3 步右侧「合成参数」面板：帧间隔、合成条件提示与进度、可点击放大的结果预览、另存为。
+ * 与左侧模板预览卡片等高，动图展示区占满剩余高度；「清空本轮」「合成 GIF」位于步骤说明右侧。
  */
 export function GifPanel({
   state,
@@ -37,10 +39,16 @@ export function GifPanel({
   gifProgress,
   onSetFrameDuration
 }: GifPanelProps): React.JSX.Element {
+  const [zoomOpen, setZoomOpen] = useState(false)
+
   const check = canOpenCompositor(state)
   const blockReason = !check.ok ? check.reason : aspectError ? aspectError : undefined
   const gif = state.gif
   const pct = gifProgress === null ? 0 : Math.round(Math.min(1, Math.max(0, gifProgress)) * 100)
+  const gifName = gif.file?.name ?? ''
+  const gifMeta = gif.file
+    ? `${gif.width ?? gif.file.width}×${gif.height ?? gif.file.height} · ${formatBytes(gif.bytes ?? gif.file.bytes)} · ${gif.frameDurationMs / 1000} 秒/帧 · 3 帧循环`
+    : ''
 
   const reveal = async (): Promise<void> => {
     if (!gif.file) return
@@ -62,7 +70,7 @@ export function GifPanel({
   }
 
   return (
-    <div className="wb-card p-4" data-testid="gif-panel">
+    <div className="wb-card flex h-full flex-col p-4" data-testid="gif-panel">
       <div className="flex items-center gap-1.5 text-sm font-semibold">
         <Film className="h-4 w-4 text-[var(--wb-primary)]" aria-hidden="true" />
         合成参数
@@ -132,24 +140,33 @@ export function GifPanel({
       )}
 
       {gif.file ? (
-        <div className="mt-4 border-t border-[var(--wb-border)] pt-3">
-          <div className="overflow-hidden rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface-2)] p-2">
+        <>
+          <button
+            type="button"
+            onClick={() => setZoomOpen(true)}
+            className="group relative mt-4 flex min-h-0 flex-1 cursor-zoom-in items-center justify-center overflow-hidden rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface-2)] p-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--wb-primary)]"
+            aria-label={`放大预览 ${gif.file.name}`}
+            title="点击放大"
+            data-testid="gif-preview-button"
+          >
             <img
               src={`${mediaUrl(state.id, gif.file.path)}?v=${encodeURIComponent(gif.file.id)}`}
               alt="GIF 预览"
-              className="mx-auto block max-h-48 w-auto max-w-full rounded"
+              className="max-h-full max-w-full rounded object-contain shadow-[var(--wb-shadow-sm)]"
               data-testid="gif-preview"
             />
-          </div>
+            <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">
+              <Maximize2 className="h-3 w-3" aria-hidden="true" />
+              点击放大
+            </span>
+          </button>
           <p
             className="mt-2 break-all text-xs leading-relaxed text-[var(--wb-text-muted)]"
             data-testid="gif-meta"
           >
             {gif.file.name}
             <br />
-            {gif.width ?? gif.file.width}×{gif.height ?? gif.file.height} ·{' '}
-            {formatBytes(gif.bytes ?? gif.file.bytes)} · {gif.frameDurationMs / 1000} 秒/帧 · 3
-            帧循环
+            {gifMeta}
           </p>
           <div className="mt-2.5 flex flex-wrap gap-2">
             <Button
@@ -170,14 +187,45 @@ export function GifPanel({
               打开所在目录
             </Button>
           </div>
-        </div>
+        </>
       ) : (
         !gifBusy && (
-          <p className="mt-3 text-xs leading-relaxed text-[var(--wb-text-muted)]">
-            点击上方「合成 GIF」后，会按模板 1→2→3 的顺序渲染 3 帧并编码为循环动图（256
-            色、无透明通道），保存到模板文件夹的 exports 目录，并自动保存到第 4 步「历史记录」。
-          </p>
+          <div className="mt-4 flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--wb-border-strong)] px-3 py-6 text-center">
+            <Film className="h-7 w-7 text-[var(--wb-text-faint)]" aria-hidden="true" />
+            <p className="text-xs leading-relaxed text-[var(--wb-text-muted)]">
+              点击上方「合成 GIF」后，会按模板 1→2→3 的顺序渲染 3 帧并编码为循环动图（256
+              色、无透明通道），保存到模板文件夹的 exports 目录，并自动保存到第 4 步「历史记录」。
+            </p>
+          </div>
         )
+      )}
+
+      {gif.file && (
+        <GifZoomDialog
+          open={zoomOpen}
+          onOpenChange={setZoomOpen}
+          src={`${mediaUrl(state.id, gif.file.path)}?v=${encodeURIComponent(gif.file.id)}`}
+          title={gifName}
+          meta={gifMeta}
+          footer={
+            <>
+              <Button size="sm" variant="secondary" onClick={() => void saveAs()}>
+                另存为…
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />}
+                onClick={() => void reveal()}
+              >
+                打开所在目录
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => setZoomOpen(false)}>
+                关闭
+              </Button>
+            </>
+          }
+        />
       )}
     </div>
   )

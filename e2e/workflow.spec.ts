@@ -338,6 +338,54 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
       outputLongEdge: 1600
     })
 
+    // 左右两栏等高，动图展示区被拉长（原先固定上限约 192px）
+    const layout = await page.evaluate(() => {
+      const h = (selector: string): number =>
+        document.querySelector(selector)?.getBoundingClientRect().height ?? 0
+      return {
+        left: h('[data-testid="compositor-section"]'),
+        right: h('[data-testid="gif-panel"]'),
+        previewArea: h('[data-testid="gif-preview-button"]'),
+        previewImg: h('[data-testid="gif-preview"]')
+      }
+    })
+    expect(layout.left).toBeGreaterThan(400)
+    expect(Math.abs(layout.left - layout.right)).toBeLessThanOrEqual(2)
+    expect(layout.previewArea).toBeGreaterThan(380)
+    expect(layout.previewImg).toBeGreaterThan(300)
+
+    // 点击动图可放大预览：按 480×640 原始比例显示且明显大于右侧面板里的预览图；ESC 关闭
+    await page.getByTestId('gif-preview-button').click()
+    await expect(page.getByTestId('gif-zoom-image')).toBeVisible()
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const img = document.querySelector(
+              '[data-testid="gif-zoom-image"]'
+            ) as HTMLImageElement | null
+            return Boolean(img && img.complete && img.naturalWidth > 0)
+          }),
+        { timeout: 10_000 }
+      )
+      .toBe(true)
+    const zoomed = await page.evaluate(() => {
+      const img = document.querySelector(
+        '[data-testid="gif-zoom-image"]'
+      ) as HTMLImageElement | null
+      const rect = img?.getBoundingClientRect()
+      return img && rect
+        ? { w: rect.width, h: rect.height, nw: img.naturalWidth, nh: img.naturalHeight }
+        : null
+    })
+    expect(zoomed).not.toBeNull()
+    expect(zoomed!.nw).toBe(480)
+    expect(zoomed!.nh).toBe(640)
+    expect(zoomed!.h).toBeGreaterThan(layout.previewImg)
+    expect(Math.abs(zoomed!.w / zoomed!.h - 480 / 640)).toBeLessThan(0.02)
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('gif-zoom-image')).toHaveCount(0)
+
     // 第 3 步内另存为当前 GIF
     const exported = join(workDir, 'exported-copy.gif')
     await patchSaveDialog(app, exported)
@@ -363,6 +411,11 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
         { timeout: 15_000 }
       )
       .toBe(true)
+    // 点击历史卡片可放大预览，点「关闭」收起
+    await page.getByTestId('gif-history-zoom').first().click()
+    await expect(page.getByTestId('gif-zoom-image')).toBeVisible()
+    await page.getByRole('dialog').locator('footer').getByRole('button', { name: '关闭' }).click()
+    await expect(page.getByTestId('gif-zoom-image')).toHaveCount(0)
     const historyExport = join(workDir, 'history-copy.gif')
     await patchSaveDialog(app, historyExport)
     await page.getByTestId('gif-history-saveas').click()

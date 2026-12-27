@@ -126,7 +126,8 @@ export function GifMergeStep({
         }
       />
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_320px]">
+      {/* 左右两栏等高：左侧模板预览卡片决定高度，右侧合成参数卡片拉伸填满，动图展示区随之拉长 */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_320px]">
         <Compositor
           state={state}
           onTransformChange={onTransformChange}
