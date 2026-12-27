@@ -230,12 +230,17 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     const assets = await readdir(join(projectDir, 'assets'))
     expect(assets.filter((f) => f.endsWith('-tile1.png'))).toHaveLength(3)
 
-    /* 7. 选图：尝试选第 4 张被拒绝；取消一张后改选；调整槽位顺序（停留在第 2 步） */
+    /* 7. 选图：尝试选第 4 张被拒绝；取消一张后改选 → 重新选满会自动跳到第 3 步；返回调整槽位顺序 */
     await page.getByTestId('group-1-tile-4').click()
     await expect(page.getByTestId('selection-error')).toHaveText('每组只能选择 3 张，请先取消一张')
+    await expect(page.getByTestId('step-nav-2')).toHaveAttribute('aria-current', 'step')
     await page.getByTestId('group-1-tile-2').click()
     await expect(page.getByTestId('group-1-selected-count')).toHaveText('已选 2/3')
+    await expect(page.getByTestId('step-nav-2')).toHaveAttribute('aria-current', 'step')
     await page.getByTestId('group-1-tile-4').click()
+    // 重新选满 3 张：第 2 步再次完成，自动跳到第 3 步
+    await expect(page.getByTestId('step-nav-3')).toHaveAttribute('aria-current', 'step')
+    await page.getByTestId('step-nav-2').click()
     await expect(page.getByTestId('group-1-selected-count')).toHaveText('已选 3/3')
     await page
       .getByTestId('group-1-slot-2')

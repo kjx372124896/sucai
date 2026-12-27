@@ -16,8 +16,7 @@ import {
 } from '../lib/workspace-steps'
 import { getProjectStore, useProjectStore } from '../stores/project-store'
 import { TopBar } from './TopBar'
-import { Compositor } from './workspace/Compositor'
-import { GifPanel, computeAspectState } from './workspace/GifPanel'
+import { GifMergeStep } from './workspace/GifMergeStep'
 import { GroupsPanel } from './workspace/GroupsPanel'
 import { HistoryPanel } from './workspace/HistoryPanel'
 import { LeftPanel } from './workspace/LeftPanel'
@@ -124,7 +123,6 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
   const roundBusy =
     project.promptRun.status === 'generating' ||
     project.groups.some((g) => g.status === 'generating' || g.status === 'splitting')
-  const { aspectError } = computeAspectState(project)
 
   const handlePromptChange = (
     index: number,
@@ -179,11 +177,11 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
           data-testid="workflow"
         >
           <div className="sticky top-0 z-10 border-b border-[var(--wb-border)] bg-[var(--wb-bg)]/95 backdrop-blur">
-            <div className="mx-auto max-w-[980px] px-5 py-2.5">
+            <div className="mx-auto max-w-[1080px] px-5 py-2.5">
               <StepNav state={project} step={step} onSelect={(s) => setStep(s)} />
             </div>
           </div>
-          <div className="mx-auto flex max-w-[980px] flex-col gap-6 p-5">
+          <div className="mx-auto flex max-w-[1080px] flex-col gap-6 p-5">
             {step === 1 && (
               <PromptPanel
                 state={project}
@@ -228,25 +226,19 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
             )}
 
             {step === 3 && (
-              <>
-                <Compositor
-                  state={project}
-                  onTransformChange={(g, s, t) => controller.updateSlotTransform(g, s, t)}
-                  onOpenMaskEditor={(i) => setMaskEditorIndex(i)}
-                />
-                <GifPanel
-                  state={project}
-                  aspectError={aspectError}
-                  gifBusy={gifBusy}
-                  gifProgress={gifProgress}
-                  roundBusy={roundBusy}
-                  onSetFrameDuration={(ms) => controller.setGifFrameDuration(ms)}
-                  onSetOutputLongEdge={(px) => controller.setGifOutputLongEdge(px)}
-                  onEncode={() => void controller.encodeGif()}
-                  onCancel={() => void controller.cancelGif()}
-                  onClearRound={handleClearRound}
-                />
-              </>
+              <GifMergeStep
+                state={project}
+                gifBusy={gifBusy}
+                gifProgress={gifProgress}
+                roundBusy={roundBusy}
+                onTransformChange={(g, s, t) => controller.updateSlotTransform(g, s, t)}
+                onSetFrameDuration={(ms) => controller.setGifFrameDuration(ms)}
+                onSetOutputLongEdge={(px) => controller.setGifOutputLongEdge(px)}
+                onEncode={() => void controller.encodeGif()}
+                onCancel={() => void controller.cancelGif()}
+                onClearRound={handleClearRound}
+                onOpenMaskEditor={(i) => setMaskEditorIndex(i)}
+              />
             )}
 
             {step === 4 && (
