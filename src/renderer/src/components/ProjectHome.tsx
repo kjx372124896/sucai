@@ -56,7 +56,7 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
             onClick={() => showLauncher()}
             data-testid="back-to-launcher"
           >
-            首页
+            返回上一级
           </Button>
           <span className="mx-1 h-5 w-px bg-[var(--wb-border)]" aria-hidden="true" />
           <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--wb-primary)] text-[var(--wb-primary-contrast)]">

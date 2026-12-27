@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, Menu, shell } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { registerIpc } from './ipc/register'
@@ -32,6 +32,7 @@ function createWindow(): void {
     minHeight: 720,
     show: false,
     title: '图片工作台',
+    autoHideMenuBar: true,
     backgroundColor: '#f5f5f4',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -74,6 +75,9 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  // 不显示原生菜单栏（File/Edit/View/Window），返回操作由界面左上角「返回上一级」完成
+  Menu.setApplicationMenu(null)
+
   const baseDir = app.getPath('userData')
   const projectsRoot = join(baseDir, 'projects')
   const templatesRoot = join(baseDir, 'templates')

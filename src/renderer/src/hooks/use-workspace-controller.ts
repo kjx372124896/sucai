@@ -14,6 +14,7 @@ import {
   type BuyerShowTile,
   type GifFrameDurationMs,
   type GifOutputLongEdge,
+  type GifState,
   type MediaAsset,
   type ProjectState,
   type PromptDraft,
@@ -88,9 +89,7 @@ export type WorkspaceController = {
   setGifOutputLongEdge(px: GifOutputLongEdge): void
   encodeGif(): Promise<void>
   cancelGif(): Promise<void>
-  /** 把当前合成好的 GIF 记入本模板的历史记录（同一文件重复保存只更新名称） */
-  saveGifToHistory(label: string): ActionResult
-  /** 删除一条历史记录（只删除记录，不删除 exports 目录里的 GIF 文件） */
+  /** 删除一条历史记录卡片（只删除记录，不删除 exports 目录里的 GIF 文件） */
   deleteGifHistoryEntry(id: string): ActionResult
   /** 清空本轮商品数据，保留模板、蒙版、供应商设置、GIF 偏好与历史记录 */
   clearRound(): ActionResult
@@ -692,11 +691,11 @@ export function createWorkspaceController(
       })
       if (run.cancelled || !isActive(projectId)) return
 
+      // 合成成功即自动记入历史记录（每张卡片对应一次生成的 GIF），但不跳转到历史步骤
       updateProject(
         projectId,
-        (p) => ({
-          ...p,
-          gif: {
+        (p) => {
+          const nextGif: GifState = {
             status: 'ready',
             file,
             width: file.width,
@@ -707,7 +706,18 @@ export function createWorkspaceController(
             // 新 GIF 渲染自开始合成时的内容快照；若编码期间内容又变了，相对当前内容仍是过期的。
             stale: gifContentKey(p) !== contentKey || p.gif.stale === true
           }
-        }),
+          return {
+            ...p,
+            gif: nextGif,
+            gifHistory: recordGifHistory(
+              p.gifHistory,
+              nextGif,
+              '',
+              new Date().toISOString(),
+              makeTaskId('gifhist')
+            )
+          }
+        },
         true
       )
     } catch (err) {
@@ -757,24 +767,6 @@ export function createWorkspaceController(
           : p,
       true
     )
-  }
-
-  function saveGifToHistory(label: string): ActionResult {
-    const project = store.getState().currentProject
-    if (!project) return { error: '没有打开的项目' }
-    if (gifRun) return { error: '正在合成 GIF，请稍候再保存' }
-    if (!project.gif.file) return { error: '还没有合成 GIF，无法保存' }
-    const now = new Date().toISOString()
-    const id = makeTaskId('gifhist')
-    updateProject(
-      project.id,
-      (p) =>
-        p.gif.file
-          ? { ...p, gifHistory: recordGifHistory(p.gifHistory, p.gif, label, now, id) }
-          : p,
-      true
-    )
-    return {}
   }
 
   function deleteGifHistoryEntry(id: string): ActionResult {
@@ -841,7 +833,6 @@ export function createWorkspaceController(
     setGifOutputLongEdge,
     encodeGif,
     cancelGif,
-    saveGifToHistory,
     deleteGifHistoryEntry,
     clearRound,
     dispose
@@ -901,8 +892,6 @@ export function createControllerHandle(factory: () => WorkspaceController): Cont
     cancelGif: async () => {
       await current?.cancelGif()
     },
-    saveGifToHistory: (label) =>
-      current ? current.saveGifToHistory(label) : { error: '工作区尚未就绪' },
     deleteGifHistoryEntry: (id) =>
       current ? current.deleteGifHistoryEntry(id) : { error: '工作区尚未就绪' },
     clearRound: () => (current ? current.clearRound() : { error: '工作区尚未就绪' }),

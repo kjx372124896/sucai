@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, Check, FolderOpen, Images, Loader2, Pencil, Settings } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Check, Images, Loader2, Pencil, Settings } from 'lucide-react'
 import { useProjectStore } from '../stores/project-store'
 import { Button } from './ui/Button'
 
@@ -26,6 +26,16 @@ export function TopBar({ onOpenSettings }: { onOpenSettings: () => void }): Reac
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-[var(--wb-border)] bg-[var(--wb-surface)] px-4">
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />}
+        onClick={() => void closeProject()}
+        data-testid="back-button"
+      >
+        返回上一级
+      </Button>
+      <span className="mx-1 h-5 w-px bg-[var(--wb-border)]" aria-hidden="true" />
       <div className="flex min-w-0 items-center gap-2.5">
         <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--wb-primary)] text-[var(--wb-primary-contrast)]">
           <Images className="h-3.5 w-3.5" aria-hidden="true" />
@@ -94,14 +104,6 @@ export function TopBar({ onOpenSettings }: { onOpenSettings: () => void }): Reac
           )}
         </div>
         <span className="mx-1 h-5 w-px bg-[var(--wb-border)]" aria-hidden="true" />
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={<FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />}
-          onClick={() => void closeProject()}
-        >
-          模板列表
-        </Button>
         <Button
           size="sm"
           variant="ghost"

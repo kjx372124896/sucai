@@ -950,7 +950,7 @@ describe('createControllerHandle (React StrictMode lifecycle)', () => {
   })
 })
 
-describe('workspace controller: gif history & clear round', () => {
+describe('workspace controller: gif auto-save, clear round & history', () => {
   async function withReadyGif() {
     const t = setup(composableState())
     await openProject(t.store)
@@ -958,13 +958,12 @@ describe('workspace controller: gif history & clear round', () => {
     return t
   }
 
-  it('records the finished gif in history and updates the label instead of duplicating', async () => {
+  it('auto-saves the finished gif to history as soon as encoding completes', async () => {
     const t = await withReadyGif()
-    expect(t.controller.saveGifToHistory('  白色 L 码 ')).toEqual({})
-    let p = t.store.getState().currentProject!
+    const p = t.store.getState().currentProject!
     expect(p.gifHistory).toHaveLength(1)
     expect(p.gifHistory[0]).toMatchObject({
-      label: '白色 L 码',
+      label: '',
       file: { id: 'gif-1', path: 'exports/gif-1.gif' },
       width: 100,
       height: 50,
@@ -973,17 +972,15 @@ describe('workspace controller: gif history & clear round', () => {
     })
     expect(p.gifHistory[0].id).toBeTruthy()
     expect(p.gifHistory[0].savedAt).toBeTruthy()
-
-    expect(t.controller.saveGifToHistory('白色 XL')).toEqual({})
-    p = t.store.getState().currentProject!
-    expect(p.gifHistory).toHaveLength(1)
-    expect(p.gifHistory[0].label).toBe('白色 XL')
   })
 
-  it('rejects saving to history without a gif file or while encoding', async () => {
+  it('adds one history card per successful encode (newest first) and none for failed or cancelled encodes', async () => {
     const t = setup(composableState())
     await openProject(t.store)
-    expect(t.controller.saveGifToHistory('x').error).toBeTruthy()
+    t.setEncodeGifBytes(async () => {
+      throw new Error('编码失败')
+    })
+    await t.controller.encodeGif()
     expect(t.store.getState().currentProject!.gifHistory).toEqual([])
 
     let release!: (v: Uint8Array) => void
@@ -995,15 +992,35 @@ describe('workspace controller: gif history & clear round', () => {
     )
     const running = t.controller.encodeGif()
     await tick(5)
-    expect(t.controller.saveGifToHistory('x').error).toBeTruthy()
+    await t.controller.cancelGif()
     release(new Uint8Array([1, 2, 3]))
     await running
+    await tick(5)
+    expect(t.store.getState().currentProject!.gifHistory).toEqual([])
+
+    t.setEncodeGifBytes(async () => new Uint8Array([0x47, 0x49, 0x46]))
+    await t.controller.encodeGif()
+    expect(t.store.getState().currentProject!.gifHistory.map((h) => h.file.id)).toEqual(['gif-1'])
+
+    t.setSaveGif(async (input) => ({
+      id: 'gif-2',
+      path: 'exports/gif-2.gif',
+      name: 'gif-2.gif',
+      mimeType: 'image/gif',
+      width: input.width,
+      height: input.height,
+      bytes: input.bytes.length
+    }))
+    await t.controller.encodeGif()
+    const p = t.store.getState().currentProject!
+    expect(p.gifHistory.map((h) => h.file.id)).toEqual(['gif-2', 'gif-1'])
+    expect(p.gifHistory.map((h) => h.file.path)).toEqual(['exports/gif-2.gif', 'exports/gif-1.gif'])
   })
 
   it('clearRound resets the round, keeps templates/settings/history, and lets the next product reuse the template', async () => {
     const t = await withReadyGif()
-    t.controller.saveGifToHistory('商品 A')
     const before = t.store.getState().currentProject!
+    expect(before.gifHistory).toHaveLength(1)
     expect(t.controller.clearRound()).toEqual({})
     let p = t.store.getState().currentProject!
     expect(p.productRefs).toEqual([])
@@ -1023,17 +1040,26 @@ describe('workspace controller: gif history & clear round', () => {
     expect(p.templates).toEqual(before.templates)
     expect(p.settings).toEqual(before.settings)
 
-    // 下一个商品：同一模板直接继续生成
+    // 下一个商品：同一模板直接继续生成，完成后自动保存第二条历史
     t.store
       .getState()
       .updateState((s) => ({ ...s, productRefs: [{ ...asset('ref-next'), order: 1 }] }))
     await t.controller.generatePrompts()
     expect(await t.controller.generateImages()).toEqual({})
+    t.setSaveGif(async (input) => ({
+      id: 'gif-next',
+      path: 'exports/gif-next.gif',
+      name: 'gif-next.gif',
+      mimeType: 'image/gif',
+      width: input.width,
+      height: input.height,
+      bytes: input.bytes.length
+    }))
     await t.controller.encodeGif()
     p = t.store.getState().currentProject!
     expect(p.gif.status).toBe('ready')
-    expect(p.gif.file?.id).toBe('gif-1')
-    expect(p.gifHistory).toHaveLength(1)
+    expect(p.gif.file?.id).toBe('gif-next')
+    expect(p.gifHistory.map((h) => h.file.id)).toEqual(['gif-next', 'gif-1'])
   })
 
   it('clearRound refuses while prompts, images or gif encoding are running', async () => {
@@ -1103,7 +1129,6 @@ describe('workspace controller: delete gif history entry', () => {
     const t = setup(composableState())
     await openProject(t.store)
     await t.controller.encodeGif()
-    t.controller.saveGifToHistory('第一件')
     t.setSaveGif(async (input) => ({
       id: 'gif-2',
       path: 'exports/gif-2.gif',
@@ -1114,28 +1139,22 @@ describe('workspace controller: delete gif history entry', () => {
       bytes: input.bytes.length
     }))
     await t.controller.encodeGif()
-    t.controller.saveGifToHistory('第二件')
     return t
   }
 
-  it('removes a single entry, keeps the others, and allows saving the current gif again', async () => {
+  it('removes a single card and keeps the others', async () => {
     const t = await withTwoSaved()
     let p = t.store.getState().currentProject!
-    expect(p.gifHistory.map((h) => h.label)).toEqual(['第二件', '第一件'])
-    const firstId = p.gifHistory[1].id
+    expect(p.gifHistory.map((h) => h.file.id)).toEqual(['gif-2', 'gif-1'])
+    const olderId = p.gifHistory[1].id
 
-    expect(t.controller.deleteGifHistoryEntry(firstId)).toEqual({})
+    expect(t.controller.deleteGifHistoryEntry(olderId)).toEqual({})
     p = t.store.getState().currentProject!
-    expect(p.gifHistory.map((h) => h.label)).toEqual(['第二件'])
+    expect(p.gifHistory.map((h) => h.file.id)).toEqual(['gif-2'])
 
-    // 删除当前 GIF 对应的记录后，可以重新保存为一条新记录
     expect(t.controller.deleteGifHistoryEntry(p.gifHistory[0].id)).toEqual({})
     p = t.store.getState().currentProject!
     expect(p.gifHistory).toEqual([])
-    expect(t.controller.saveGifToHistory('第二件（补）')).toEqual({})
-    p = t.store.getState().currentProject!
-    expect(p.gifHistory.map((h) => h.label)).toEqual(['第二件（补）'])
-    expect(p.gifHistory[0].file.id).toBe('gif-2')
   })
 
   it('returns an error for unknown entries and leaves history untouched', async () => {

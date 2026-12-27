@@ -3,7 +3,6 @@ import { Eraser, Film, Square } from 'lucide-react'
 import {
   canOpenCompositor,
   type GifFrameDurationMs,
-  type GifOutputLongEdge,
   type ProjectState,
   type SlotTransform
 } from '@shared/contracts'
@@ -23,7 +22,6 @@ export type GifMergeStepProps = {
   roundBusy: boolean
   onTransformChange: (groupIndex: 0 | 1 | 2, slotIndex: 0 | 1 | 2, transform: SlotTransform) => void
   onSetFrameDuration: (ms: GifFrameDurationMs) => void
-  onSetOutputLongEdge: (px: GifOutputLongEdge) => void
   onEncode: () => void
   onCancel: () => void
   /** 清空本轮商品数据，保留模板、蒙版与历史记录 */
@@ -43,7 +41,6 @@ export function GifMergeStep({
   roundBusy,
   onTransformChange,
   onSetFrameDuration,
-  onSetOutputLongEdge,
   onEncode,
   onCancel,
   onClearRound,
@@ -141,7 +138,6 @@ export function GifMergeStep({
           gifBusy={gifBusy}
           gifProgress={gifProgress}
           onSetFrameDuration={onSetFrameDuration}
-          onSetOutputLongEdge={onSetOutputLongEdge}
         />
       </div>
 

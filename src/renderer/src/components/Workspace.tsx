@@ -101,6 +101,9 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
     const snap = stepSnapshot(project)
     prevSnapshot.current = snap
     if (!prev) return
+    if (prev.gifStatus === 'encoding' && project.gif.status === 'ready' && project.gif.file) {
+      toast('success', 'GIF 已合成，并自动保存到历史记录')
+    }
     const target = advanceStep(prev, project, step)
     if (target !== step) setStep(target)
   }, [project, step])
@@ -233,7 +236,6 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
                 roundBusy={roundBusy}
                 onTransformChange={(g, s, t) => controller.updateSlotTransform(g, s, t)}
                 onSetFrameDuration={(ms) => controller.setGifFrameDuration(ms)}
-                onSetOutputLongEdge={(px) => controller.setGifOutputLongEdge(px)}
                 onEncode={() => void controller.encodeGif()}
                 onCancel={() => void controller.cancelGif()}
                 onClearRound={handleClearRound}
@@ -244,12 +246,7 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
             {step === 4 && (
               <HistoryPanel
                 state={project}
-                gifBusy={gifBusy}
-                roundBusy={roundBusy}
-                onSaveGif={(label) => controller.saveGifToHistory(label)}
                 onDeleteHistory={(id) => controller.deleteGifHistoryEntry(id)}
-                onClearRound={handleClearRound}
-                onGoToGif={() => setStep(3)}
               />
             )}
           </div>

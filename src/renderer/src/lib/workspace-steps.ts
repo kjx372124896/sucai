@@ -31,11 +31,11 @@ export function isStepDone(step: WorkspaceStep, project: ProjectState): boolean 
   }
 }
 
-/** 打开模板时进入的步骤：第一个未完成的步骤；GIF 已合成且未过期时直接进入历史记录（可保存/查看）。 */
+/** 打开模板时进入第一个未完成的步骤（步骤 1–3）；历史记录不自动进入，由用户自行点击。 */
 export function initialWorkspaceStep(project: ProjectState): WorkspaceStep {
   if (!promptsReady(project)) return 1
   if (!allGroupsDone(project)) return 2
-  return gifFresh(project) ? 4 : 3
+  return 3
 }
 
 export type StepSnapshot = {
@@ -54,7 +54,8 @@ export function stepSnapshot(project: ProjectState): StepSnapshot {
 
 /**
  * 根据变化前的快照与当前项目状态计算自动跳转后的步骤：
- * 提示词生成成功 → 2；三组全部就绪且各选满 3 张 → 3；GIF 编码成功且未过期 → 4。
+ * 提示词生成成功 → 2；三组全部就绪且各选满 3 张 → 3。
+ * GIF 合成完成会自动保存到历史记录，但不跳转到第 4 步。
  * 只向前跳转：当前步骤已经更靠后（用户手动前进过）时保持不变。
  */
 export function advanceStep(
@@ -73,13 +74,5 @@ export function advanceStep(
     target = 2
   }
   if (!prev.groupsDone && next.groupsDone && target < 3) target = 3
-  if (
-    prev.gifStatus === 'encoding' &&
-    next.gifStatus === 'ready' &&
-    gifFresh(project) &&
-    target < 4
-  ) {
-    target = 4
-  }
   return target
 }

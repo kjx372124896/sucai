@@ -112,17 +112,13 @@ describe('workspace steps: completion checks', () => {
 })
 
 describe('workspace steps: initial step', () => {
-  it('opens on the first incomplete step, or step 4 when a fresh gif is ready', () => {
+  it('opens on the first incomplete step and never jumps straight to history', () => {
     expect(initialWorkspaceStep(base())).toBe(1)
     expect(initialWorkspaceStep(withPrompts(base()))).toBe(2)
     expect(initialWorkspaceStep(withGroups(withPrompts(base())))).toBe(3)
-    expect(initialWorkspaceStep(withGif(withGroups(withPrompts(base()))))).toBe(4)
-    // 过期 GIF 需要重新合成，停在第三步
+    // GIF 已合成也停在「GIF 合并」，历史记录需要用户自己点进去
+    expect(initialWorkspaceStep(withGif(withGroups(withPrompts(base()))))).toBe(3)
     expect(initialWorkspaceStep(withGif(withGroups(withPrompts(base())), { stale: true }))).toBe(3)
-    // 即使 GIF 新鲜，图片未选满仍然先回到第二步
-    const notSelected = withGif(withGroups(withPrompts(base())))
-    notSelected.groups[0] = { ...notSelected.groups[0], selected: [0] }
-    expect(initialWorkspaceStep(notSelected)).toBe(2)
   })
 })
 
@@ -159,16 +155,13 @@ describe('workspace steps: auto advance', () => {
     expect(advanceStep(prev, partial, 2)).toBe(2)
   })
 
-  it('advances 3 → 4 when gif encoding succeeds with a fresh result', () => {
+  it('does not jump to history when gif encoding finishes', () => {
     const before = withGif(withGroups(withPrompts(base())), { status: 'encoding', stale: false })
     const prev = stepSnapshot(before)
     const done = withGif(withGroups(withPrompts(base())))
-    expect(advanceStep(prev, done, 3)).toBe(4)
-    expect(advanceStep(prev, done, 2)).toBe(4)
-    // 编码期间内容变化 → 结果为过期，停在第 3 步
+    expect(advanceStep(prev, done, 3)).toBe(3)
     const stale = withGif(withGroups(withPrompts(base())), { stale: true })
     expect(advanceStep(prev, stale, 3)).toBe(3)
-    // 编码失败/取消：不跳转
     const failed = withGif(withGroups(withPrompts(base())), { status: 'failed' })
     expect(advanceStep(prev, failed, 3)).toBe(3)
   })

@@ -40,7 +40,7 @@ type ProjectJson = {
   }>
   gif: {
     status: string
-    file?: { path: string }
+    file?: { path: string; name: string }
     width?: number
     height?: number
     frameDurationMs: number
@@ -117,7 +117,7 @@ async function configureMockProviders(page: Page, mock: MockProvider): Promise<v
   await expect(dialog).toBeHidden({ timeout: 15_000 })
 }
 
-test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板库 → 步骤导航（提示词→出图选图→GIF→历史）→ 保存与删除历史 → 重启恢复 → 失败重试 → 中断恢复 → 清空换下一个商品', async () => {
+test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板库 → 步骤导航（提示词→出图选图→GIF）→ 自动保存历史卡片与删除 → 重启恢复 → 失败重试 → 中断恢复 → 清空换下一个商品 → 返回上一级', async () => {
   const workDir = await mkdtemp(join(tmpdir(), 'wb-e2e-'))
   const userData = join(workDir, 'userData')
   const fixtures = join(workDir, 'fixtures')
@@ -139,6 +139,12 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
   let app = await launchApp(userData)
   let page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
+  // 原生菜单栏（File/Edit/View/Window）已移除
+  expect(
+    await app.evaluate(
+      ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMenuBarVisible() ?? true
+    )
+  ).toBe(false)
 
   try {
     /* 1. 配置文本/图片供应商（指向本地 mock） */
@@ -282,23 +288,24 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     expect(Math.abs(dragged.offsetX) + Math.abs(dragged.offsetY)).toBeGreaterThan(0)
     expect((await readProject(userData)).groups[0].selected).toEqual([2, 0, 3])
 
-    /* 9. 选择帧间隔与输出长边并合成 GIF：完成后自动跳到第 4 步「历史记录」 */
+    /* 9. 选择帧间隔并合成 GIF：合成成功后自动保存到历史记录，但不跳转到历史步骤 */
     await expect(page.getByTestId('compositor-output-size')).toContainText('480×640')
     await page.selectOption('[data-testid="gif-frame-duration"]', '1000')
-    await page.selectOption('[data-testid="gif-output-long-edge"]', '1080')
     await page.getByTestId('encode-gif-button').click()
-    await expect(page.getByTestId('step-nav-4')).toHaveAttribute('aria-current', 'step', {
-      timeout: 90_000
-    })
-    await expect(page.getByTestId('history-panel')).toBeVisible()
-    await expect(page.getByTestId('current-gif-preview')).toBeVisible()
-    await expect(page.getByTestId('gif-ready-badge')).toBeVisible()
+    await expect
+      .poll(async () => (await readProject(userData)).gifHistory?.length ?? 0, {
+        timeout: 90_000
+      })
+      .toBe(1)
+    await expect(page.getByTestId('step-nav-3')).toHaveAttribute('aria-current', 'step')
+    await expect(page.getByTestId('history-panel')).toHaveCount(0)
+    await expect(page.getByTestId('gif-preview')).toBeVisible()
     await expect
       .poll(
         async () =>
           page.evaluate(() => {
             const img = document.querySelector(
-              '[data-testid="current-gif-preview"]'
+              '[data-testid="gif-preview"]'
             ) as HTMLImageElement | null
             return Boolean(img && img.complete && img.naturalWidth > 0)
           }),
@@ -312,74 +319,57 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     expect(savedGif.gif.width).toBe(480)
     expect(savedGif.gif.height).toBe(640)
     expect(savedGif.gif.frameDurationMs).toBe(1000)
-    expect(savedGif.gif.outputLongEdge).toBe(1080)
+    expect(savedGif.gif.outputLongEdge).toBe(1600)
     const gifFile = savedGif.gif.file?.path ?? ''
     expect(gifFile).toMatch(/^exports\/gif-\d{8}-\d{6}\.gif$/)
+    const gifName = savedGif.gif.file?.name ?? ''
+    expect(gifName).toMatch(/^gif-\d{8}-\d{6}\.gif$/)
     const gifBytes = await readFile(join(projectDir, gifFile))
     expect(gifBytes.subarray(0, 6).toString('ascii')).toBe('GIF89a')
     expect(gifBytes.length).toBeGreaterThan(1000)
+    // 合成成功即自动写入历史记录（无需手动保存）
+    expect(savedGif.gifHistory).toHaveLength(1)
+    expect(savedGif.gifHistory![0]).toMatchObject({
+      label: '',
+      file: { path: gifFile, name: gifName },
+      width: 480,
+      height: 640,
+      frameDurationMs: 1000,
+      outputLongEdge: 1600
+    })
 
-    // 第 3 步仍可看到合成预览与「已合成」标记，并可另存为
-    await page.getByTestId('step-nav-3').click()
-    await expect(page.getByTestId('gif-preview')).toBeVisible()
-    await expect(page.getByTestId('gif-ready-badge')).toBeVisible()
+    // 第 3 步内另存为当前 GIF
     const exported = join(workDir, 'exported-copy.gif')
     await patchSaveDialog(app, exported)
     await page.getByTestId('gif-saveas-button').click()
     await expect.poll(async () => existsSync(exported), { timeout: 10_000 }).toBe(true)
     expect((await readFile(exported)).equals(gifBytes)).toBe(true)
 
-    // 第 4 步：保存 GIF 到历史记录 → 再次另存 → 删除记录 → 重新保存
+    /* 第 4 步：只用卡片展示自动保存的 GIF；可再次另存为 */
     await page.getByTestId('step-nav-4').click()
-    await expect(page.getByTestId('gif-history-empty')).toBeVisible()
-    await page.getByTestId('save-gif-button').click()
-    const saveDialog = page.getByRole('dialog')
-    await expect(saveDialog).toBeVisible()
-    await saveDialog.getByTestId('gif-history-label-input').fill('第一件商品')
-    await saveDialog.getByTestId('confirm-save-gif-button').click()
-    await expect(saveDialog).toBeHidden()
-    await expect(page.getByTestId('gif-saved-badge')).toBeVisible()
+    await expect(page.getByTestId('history-panel')).toBeVisible()
     await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
-    await expect(page.getByTestId('gif-history-label')).toHaveText('第一件商品')
+    await expect(page.getByTestId('gif-history-item').first()).toContainText(gifName)
+    await expect(page.getByTestId('gif-history-item').first()).toContainText('480×640')
     await expect
-      .poll(async () => (await readProject(userData)).gifHistory?.length ?? 0, { timeout: 10_000 })
-      .toBe(1)
-    const historyEntry = (await readProject(userData)).gifHistory![0]
-    expect(historyEntry.label).toBe('第一件商品')
-    expect(historyEntry.file.path).toBe(gifFile)
-    expect(historyEntry.width).toBe(480)
-    expect(historyEntry.height).toBe(640)
-    expect(historyEntry.frameDurationMs).toBe(1000)
-
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const img = document.querySelector(
+              '[data-testid="gif-history-thumb"]'
+            ) as HTMLImageElement | null
+            return Boolean(img && img.complete && img.naturalWidth > 0)
+          }),
+        { timeout: 15_000 }
+      )
+      .toBe(true)
     const historyExport = join(workDir, 'history-copy.gif')
     await patchSaveDialog(app, historyExport)
     await page.getByTestId('gif-history-saveas').click()
     await expect.poll(async () => existsSync(historyExport), { timeout: 10_000 }).toBe(true)
     expect((await readFile(historyExport)).equals(gifBytes)).toBe(true)
 
-    // 删除历史记录（确认后只删除记录，GIF 文件仍在磁盘）
-    await page.getByTestId('gif-history-delete').click()
-    const deleteDialog = page.getByRole('dialog')
-    await expect(deleteDialog).toBeVisible()
-    await deleteDialog.getByRole('button', { name: '删除记录' }).click()
-    await expect(deleteDialog).toBeHidden()
-    await expect(page.getByTestId('gif-history-item')).toHaveCount(0)
-    await expect(page.getByTestId('gif-history-empty')).toBeVisible()
-    await expect(page.getByTestId('gif-saved-badge')).toHaveCount(0)
-    await expect
-      .poll(async () => (await readProject(userData)).gifHistory?.length ?? 0, { timeout: 10_000 })
-      .toBe(0)
-    expect(existsSync(join(projectDir, gifFile))).toBe(true)
-
-    // 再次保存，供重启后验证历史恢复
-    await page.getByTestId('save-gif-button').click()
-    const saveDialogAgain = page.getByRole('dialog')
-    await saveDialogAgain.getByTestId('gif-history-label-input').fill('第一件商品')
-    await saveDialogAgain.getByTestId('confirm-save-gif-button').click()
-    await expect(saveDialogAgain).toBeHidden()
-    await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
-
-    /* 10. 关闭并重启应用：直接进入第 4 步（GIF 已合成），各步骤数据恢复 */
+    /* 10. 关闭并重启应用：回到第 3 步（GIF 已合成），各步骤数据与历史恢复 */
     await app.close()
     app = await launchApp(userData)
     page = await app.firstWindow()
@@ -389,13 +379,13 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await expect(page.getByTestId('template-card')).toHaveCount(1)
     await page.getByRole('button', { name: '打开模板 E2E 买家秀项目' }).click()
     await expect(page.getByTestId('workflow')).toBeVisible()
-    await expect(page.getByTestId('step-nav-4')).toHaveAttribute('aria-current', 'step', {
+    await expect(page.getByTestId('step-nav-3')).toHaveAttribute('aria-current', 'step', {
       timeout: 20_000
     })
-    await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
-    await expect(page.getByTestId('gif-history-label')).toHaveText('第一件商品')
-    await expect(page.getByTestId('gif-saved-badge')).toBeVisible()
-    await expect(page.getByTestId('current-gif-preview')).toBeVisible()
+    await expect(page.getByTestId('gif-preview')).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('zoom-value')).toHaveText('×1.00')
+    await expect(page.getByTestId('step-nav-3')).toHaveAttribute('data-done', 'true')
+    await expect(page.getByTestId('step-nav-4')).toHaveAttribute('data-done', 'true')
     await expect(page.getByTestId('template-slot-1').getByText('蒙版已配置')).toBeVisible()
     await expect(page.getByTestId('template-slot-3').getByText('来自模板库')).toBeVisible()
 
@@ -408,10 +398,10 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await expect(page.getByTestId('group-1-selected-count')).toHaveText('已选 3/3')
     await expect(page.getByTestId('group-1-slot-1')).toContainText('第 3 格')
 
-    await page.getByTestId('step-nav-3').click()
-    await expect(page.getByTestId('gif-preview')).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByTestId('gif-stale')).toHaveCount(0)
-    await expect(page.getByTestId('zoom-value')).toHaveText('×1.00')
+    await page.getByTestId('step-nav-4').click()
+    await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
+    await expect(page.getByTestId('gif-history-item').first()).toContainText(gifName)
+
     const restored = await readProject(userData)
     expect(restored.groups[0].transforms[0].scale).toBe(1.5)
     expect(restored.groups[0].selected).toEqual([2, 0, 3])
@@ -439,8 +429,9 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     // 只重新提交失败的那一组
     expect(mock.requests.filter((r) => r.kind === 'image').length).toBe(imageCallsBefore + 1)
     expect(mock.requests.filter((r) => r.kind === 'image')[imageCallsBefore].prompt).toContain('B2')
-    // 新结果替换旧结果后旧 GIF 被标记为过期
-    await expect(page.getByTestId('gif-stale')).toBeVisible()
+    // 新结果替换旧结果后旧 GIF 不再是最新（第 3 步未完成），且不会自动写入历史
+    await expect(page.getByTestId('step-nav-3')).toHaveAttribute('data-done', 'false')
+    expect((await readProject(userData)).gifHistory?.length ?? 0).toBe(1)
 
     /* 12. 生成中重启：状态变为「已中断，请重试」，旧数据保留，可重试恢复 */
     await page.getByTestId('step-nav-2').click()
@@ -481,7 +472,7 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await expect(page.getByTestId('step-nav-2')).toHaveAttribute('aria-current', 'step')
 
     /* 13. 清空本轮：只清空界面状态，自动回到第 1 步；模板、蒙版与历史记录保留 */
-    await page.getByTestId('step-nav-4').click()
+    await page.getByTestId('step-nav-3').click()
     await page.getByTestId('clear-round-button').click()
     const clearDialog = page.getByRole('dialog')
     await expect(clearDialog).toBeVisible()
@@ -495,14 +486,12 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await expect(page.getByTestId('group-status-3')).toHaveText(/待生成/)
     await page.getByTestId('step-nav-3').click()
     await expect(page.getByTestId('gif-preview')).toHaveCount(0)
+    await expect(page.getByTestId('clear-round-button')).toBeDisabled()
     await expect(page.getByTestId('template-slot-1').getByText('蒙版已配置')).toBeVisible()
     await expect(page.getByTestId('template-slot-3').getByText('来自模板库')).toBeVisible()
     await page.getByTestId('step-nav-4').click()
     await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
-    await expect(page.getByTestId('gif-history-label')).toHaveText('第一件商品')
-    await expect(page.getByTestId('current-gif-preview')).toHaveCount(0)
-    await expect(page.getByTestId('go-to-gif-step')).toBeVisible()
-    await expect(page.getByTestId('clear-round-button')).toBeDisabled()
+    await expect(page.getByTestId('gif-history-item').first()).toContainText(gifName)
     await expect
       .poll(
         async () => {
@@ -521,7 +510,7 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     // 只清空界面数据：本轮文件仍在磁盘
     expect(existsSync(join(projectDir, gifFile))).toBe(true)
 
-    /* 14. 同一个模板继续处理下一个商品：每步完成后依次自动跳转 1 → 2 → 3 → 4 */
+    /* 14. 同一个模板继续处理下一个商品：1 → 2 → 3 自动跳转；合成后自动保存第二张卡片但不跳历史 */
     await page.getByTestId('step-nav-1').click()
     mock.reset()
     await patchOpenDialog(app, [ref1])
@@ -536,19 +525,44 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
       timeout: 40_000
     })
     await page.getByTestId('encode-gif-button').click()
-    await expect(page.getByTestId('step-nav-4')).toHaveAttribute('aria-current', 'step', {
-      timeout: 90_000
-    })
-    await expect(page.getByTestId('gif-ready-badge')).toBeVisible()
-    await page.getByTestId('save-gif-button').click()
-    const saveDialog2 = page.getByRole('dialog')
-    await expect(saveDialog2).toBeVisible()
-    await saveDialog2.getByTestId('gif-history-label-input').fill('第二件商品')
-    await saveDialog2.getByTestId('confirm-save-gif-button').click()
-    await expect(saveDialog2).toBeHidden()
+    await expect
+      .poll(async () => (await readProject(userData)).gifHistory?.length ?? 0, {
+        timeout: 90_000
+      })
+      .toBe(2)
+    await expect(page.getByTestId('step-nav-3')).toHaveAttribute('aria-current', 'step')
+    await expect(page.getByTestId('history-panel')).toHaveCount(0)
+    const afterSecond = await readProject(userData)
+    const newEntry = afterSecond.gifHistory![0]
+    expect(newEntry.file.path).not.toBe(gifFile)
+    expect(newEntry.file.name).not.toBe(gifName)
+    expect(afterSecond.gif.file?.path).toBe(newEntry.file.path)
+
+    await page.getByTestId('step-nav-4').click()
     await expect(page.getByTestId('gif-history-item')).toHaveCount(2)
-    await expect(page.getByTestId('gif-history-item').first()).toContainText('第二件商品')
-    await expect(page.getByTestId('gif-history-item').nth(1)).toContainText('第一件商品')
+    await expect(page.getByTestId('gif-history-item').first()).toContainText(newEntry.file.name)
+    await expect(page.getByTestId('gif-history-item').nth(1)).toContainText(gifName)
+
+    // 删除较早的一张卡片：只删除记录，文件仍在磁盘
+    await page.getByTestId('gif-history-item').nth(1).getByTestId('gif-history-delete').click()
+    const deleteDialog = page.getByRole('dialog')
+    await expect(deleteDialog).toBeVisible()
+    await deleteDialog.getByRole('button', { name: '删除记录' }).click()
+    await expect(deleteDialog).toBeHidden()
+    await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
+    await expect(page.getByTestId('gif-history-item').first()).toContainText(newEntry.file.name)
+    await expect
+      .poll(async () => (await readProject(userData)).gifHistory?.length ?? 0, { timeout: 10_000 })
+      .toBe(1)
+    expect((await readProject(userData)).gifHistory![0].file.path).toBe(newEntry.file.path)
+    expect(existsSync(join(projectDir, gifFile))).toBe(true)
+    expect(existsSync(join(projectDir, newEntry.file.path))).toBe(true)
+
+    /* 15. 左上角「返回上一级」：操作页 → 模板列表 → 图标首页 */
+    await page.getByTestId('back-button').click()
+    await expect(page.getByTestId('template-card')).toHaveCount(1)
+    await page.getByTestId('back-to-launcher').click()
+    await expect(page.getByTestId('feature-gif')).toBeVisible()
   } finally {
     await app.close().catch(() => undefined)
     await mock.close()
