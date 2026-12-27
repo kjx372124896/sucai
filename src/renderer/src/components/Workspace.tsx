@@ -170,11 +170,24 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
               state={project}
               gifBusy={project.gif.status === 'encoding'}
               gifProgress={gifProgress}
+              roundBusy={
+                project.promptRun.status === 'generating' ||
+                project.groups.some((g) => g.status === 'generating' || g.status === 'splitting')
+              }
               onTransformChange={(g, s, t) => controller.updateSlotTransform(g, s, t)}
               onSetFrameDuration={(ms) => controller.setGifFrameDuration(ms)}
               onSetOutputLongEdge={(px) => controller.setGifOutputLongEdge(px)}
               onEncodeGif={() => void controller.encodeGif()}
               onCancelGif={() => void controller.cancelGif()}
+              onSaveGif={(label) => controller.saveGifToHistory(label)}
+              onClearRound={() => {
+                const res = controller.clearRound()
+                if (!res.error) {
+                  setSelectionError(undefined)
+                  setGifProgress(null)
+                }
+                return res
+              }}
               onOpenMaskEditor={(i) => setMaskEditorIndex(i)}
             />
           </div>

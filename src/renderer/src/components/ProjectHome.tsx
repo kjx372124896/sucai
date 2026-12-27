@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { FolderOpen, Images, Plus, Settings, Trash2 } from 'lucide-react'
+import { ArrowLeft, FolderOpen, Images, Plus, Settings, Trash2 } from 'lucide-react'
 import type { ProjectSummary } from '@shared/ipc-contract'
 import { mediaUrl } from '../lib/media'
 import { useProjectStore } from '../stores/project-store'
@@ -26,6 +26,7 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
   const createProject = useProjectStore((s) => s.createProject)
   const openProject = useProjectStore((s) => s.openProject)
   const deleteProject = useProjectStore((s) => s.deleteProject)
+  const showLauncher = useProjectStore((s) => s.showLauncher)
 
   const [name, setName] = useState('')
   const [pendingDelete, setPendingDelete] = useState<ProjectSummary | null>(null)
@@ -48,13 +49,25 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
     <div className="flex h-full flex-col overflow-hidden bg-[var(--wb-bg)]">
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--wb-border)] bg-[var(--wb-surface)] px-6">
         <div className="flex items-center gap-2.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<ArrowLeft className="h-4 w-4" aria-hidden="true" />}
+            onClick={() => showLauncher()}
+            data-testid="back-to-launcher"
+          >
+            首页
+          </Button>
+          <span className="mx-1 h-5 w-px bg-[var(--wb-border)]" aria-hidden="true" />
           <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--wb-primary)] text-[var(--wb-primary-contrast)]">
             <Images className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
-            <div className="text-[15px] font-semibold leading-tight tracking-tight">图片工作台</div>
+            <div className="text-[15px] font-semibold leading-tight tracking-tight">
+              图片工作台 · 动图模板
+            </div>
             <div className="text-[11px] leading-tight text-[var(--wb-text-muted)]">
-              买家秀四宫格合成与三帧循环 GIF
+              一个模板可反复用于不同商品：选模板或新建模板
             </div>
           </div>
         </div>
@@ -73,19 +86,19 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
           <form
             onSubmit={handleCreate}
             className="wb-card flex flex-wrap items-end gap-3 p-4"
-            aria-label="新建项目"
+            aria-label="新建模板"
           >
             <div className="min-w-[220px] flex-1">
               <label
-                htmlFor="new-project-name"
+                htmlFor="new-template-name"
                 className="mb-1 block text-xs font-medium text-[var(--wb-text-muted)]"
               >
-                新建项目
+                新建模板
               </label>
               <input
-                id="new-project-name"
+                id="new-template-name"
                 className="wb-input"
-                placeholder="输入项目名称，例如：春季家居服买家秀"
+                placeholder="输入模板名称，例如：春季家居服三格版式"
                 value={name}
                 maxLength={120}
                 onChange={(e) => setName(e.target.value)}
@@ -99,7 +112,7 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
               loading={busy}
               icon={<Plus className="h-4 w-4" aria-hidden="true" />}
             >
-              新建项目
+              新建模板
             </Button>
           </form>
           <div className="mt-2 min-h-4">
@@ -107,35 +120,36 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
           </div>
 
           <div className="mt-6 flex items-baseline justify-between">
-            <h2 className="text-sm font-semibold text-[var(--wb-text)]">我的项目</h2>
+            <h2 className="text-sm font-semibold text-[var(--wb-text)]">我的模板</h2>
             <span className="text-xs text-[var(--wb-text-muted)]">共 {projects.length} 个</span>
           </div>
 
           {projects.length === 0 ? (
             <div className="wb-card mt-3 flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
               <FolderOpen className="h-8 w-8 text-[var(--wb-text-faint)]" aria-hidden="true" />
-              <p className="text-sm font-medium">还没有项目</p>
+              <p className="text-sm font-medium">还没有模板</p>
               <p className="max-w-sm text-xs text-[var(--wb-text-muted)]">
-                在上方输入名称新建项目。项目会自动保存到本机，重启应用后可以继续。
+                在上方输入名称新建模板。模板会保存 3 张模板图与蒙版，可反复用于不同商品的 GIF
+                合成，重启应用后可以继续。
               </p>
             </div>
           ) : (
             <ul
               className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
-              aria-label="项目列表"
+              aria-label="模板列表"
             >
               {projects.map((p) => (
                 <li
                   key={p.id}
                   className="wb-card group flex flex-col overflow-hidden"
-                  data-testid="project-card"
+                  data-testid="template-card"
                 >
                   <button
                     type="button"
                     onClick={() => void openProject(p.id)}
                     disabled={busy}
                     className="block aspect-[16/9] w-full overflow-hidden bg-[var(--wb-surface-2)] text-left focus-visible:outline-offset-[-2px]"
-                    aria-label={`打开项目 ${p.name}`}
+                    aria-label={`打开模板 ${p.name}`}
                   >
                     {p.coverPath ? (
                       <img
@@ -168,7 +182,7 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
                       </div>
                     </button>
                     <IconButton
-                      label={`删除项目 ${p.name}`}
+                      label={`删除模板 ${p.name}`}
                       onClick={() => setPendingDelete(p)}
                       className="hover:bg-[var(--wb-danger-soft)] hover:text-[var(--wb-danger)]"
                     >
@@ -184,14 +198,14 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
 
       <ConfirmDialog
         open={pendingDelete !== null}
-        title="删除项目"
+        title="删除模板"
         message={
           <>
-            确定删除项目「<strong>{pendingDelete?.name}</strong>」吗？项目目录内的素材、导出文件与
-            GIF 都会被删除，且无法恢复。
+            确定删除模板「<strong>{pendingDelete?.name}</strong>
+            」吗？模板内的素材、历史记录、导出文件与 GIF 都会被删除，且无法恢复。
           </>
         }
-        confirmLabel="删除项目"
+        confirmLabel="删除模板"
         danger
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}

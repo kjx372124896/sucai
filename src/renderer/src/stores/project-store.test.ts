@@ -281,4 +281,23 @@ describe('renderer project store', () => {
       'generating'
     ])
   })
+
+  it('starts at the launcher home and moves between launcher, template list and workspace', async () => {
+    const fake = createFakeBridge([readyState()])
+    const store = createProjectStore(fake.bridge, { debounceMs: 5 })
+    expect(store.getState().view).toBe('launcher')
+
+    await store.getState().showTemplateList()
+    expect(store.getState().view).toBe('home')
+    expect(store.getState().projects.map((p) => p.id)).toEqual(['p1'])
+
+    store.getState().showLauncher()
+    expect(store.getState().view).toBe('launcher')
+
+    await store.getState().openProject('p1')
+    expect(store.getState().view).toBe('workspace')
+
+    await store.getState().closeProject()
+    expect(store.getState().view).toBe('home')
+  })
 })

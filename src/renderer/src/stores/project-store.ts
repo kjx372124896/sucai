@@ -5,7 +5,8 @@ import type { ProjectSummary, WorkbenchApi } from '@shared/ipc-contract'
 import { getBridge, ipcErrorMessage } from '../lib/bridge'
 
 export type SaveStatus = 'saved' | 'saving' | 'error'
-export type ProjectView = 'home' | 'workspace'
+/** launcher = 图标首页；home = 动图模板列表/创建页；workspace = 模板操作页 */
+export type ProjectView = 'launcher' | 'home' | 'workspace'
 
 export type ProjectStoreState = {
   currentProject: ProjectState | null
@@ -17,6 +18,10 @@ export type ProjectStoreState = {
   error?: string
 
   loadProjects(): Promise<void>
+  /** 从图标首页进入「动图」：切到模板列表页并刷新列表 */
+  showTemplateList(): Promise<void>
+  /** 返回图标首页 */
+  showLauncher(): void
   createProject(name: string): Promise<void>
   openProject(id: string): Promise<void>
   closeProject(): Promise<void>
@@ -113,7 +118,7 @@ export function createProjectStore(
       projects: [],
       saveStatus: 'saved',
       saveError: undefined,
-      view: 'home',
+      view: 'launcher',
       busy: false,
       error: undefined,
 
@@ -124,6 +129,15 @@ export function createProjectStore(
         } catch (err) {
           set({ error: ipcErrorMessage(err) })
         }
+      },
+
+      async showTemplateList(): Promise<void> {
+        set({ view: 'home', error: undefined })
+        await get().loadProjects()
+      },
+
+      showLauncher(): void {
+        set({ view: 'launcher' })
       },
 
       async createProject(name: string): Promise<void> {

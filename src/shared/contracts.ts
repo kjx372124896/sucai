@@ -90,6 +90,20 @@ export type GifState = {
   error?: string
 }
 
+/** 历史记录：每个商品完成后保存的 GIF（文件保留在模板项目的 exports 目录，清空本轮不会删除）。 */
+export type GifHistoryEntry = {
+  id: string
+  /** 商品名称/备注，可为空字符串 */
+  label: string
+  /** 首次保存时间（ISO） */
+  savedAt: string
+  file: MediaAsset
+  width: number
+  height: number
+  frameDurationMs: GifFrameDurationMs
+  outputLongEdge: GifOutputLongEdge
+}
+
 export type PromptRunState = { status: 'idle' | 'generating' | 'failed'; error?: string }
 
 export type ProjectSettings = {
@@ -110,6 +124,8 @@ export type ProjectState = {
   promptRun: PromptRunState
   groups: [BuyerShowGroup, BuyerShowGroup, BuyerShowGroup]
   gif: GifState
+  /** 已保存到模板下的商品 GIF 历史，最新在前；清空本轮后仍保留 */
+  gifHistory: GifHistoryEntry[]
   settings: ProjectSettings
 }
 
@@ -257,6 +273,7 @@ export function createDefaultProjectState(
       outputLongEdge: 1600,
       stale: false
     },
+    gifHistory: [],
     settings: {}
   }
 }
@@ -405,6 +422,29 @@ function normalizeGif(raw: unknown): GifState {
   return gif
 }
 
+function normalizeGifHistory(raw: unknown): GifHistoryEntry[] {
+  if (!Array.isArray(raw)) return []
+  const out: GifHistoryEntry[] = []
+  const posInt = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined
+  for (const item of raw) {
+    if (!isPlainObject(item)) continue
+    const file = normalizeMedia(item.file)
+    if (!file) continue
+    out.push({
+      id: optString(item.id) ?? fallbackId(),
+      label: typeof item.label === 'string' ? item.label : '',
+      savedAt: optString(item.savedAt) ?? '',
+      file,
+      width: posInt(item.width) ?? file.width,
+      height: posInt(item.height) ?? file.height,
+      frameDurationMs: parseOr(gifFrameDurationSchema, item.frameDurationMs) ?? 2000,
+      outputLongEdge: parseOr(gifOutputLongEdgeSchema, item.outputLongEdge) ?? 1600
+    })
+  }
+  return out
+}
+
 function normalizeSettings(raw: unknown): ProjectSettings {
   const r = isPlainObject(raw) ? raw : {}
   const out: ProjectSettings = {}
@@ -461,6 +501,7 @@ export function normalizeProjectState(raw: unknown): ProjectState {
     promptRun,
     groups: groups as [BuyerShowGroup, BuyerShowGroup, BuyerShowGroup],
     gif: normalizeGif(r.gif),
+    gifHistory: normalizeGifHistory(r.gifHistory),
     settings: normalizeSettings(r.settings)
   }
 }
@@ -643,4 +684,65 @@ export function markInterruptedTasks(state: ProjectState): ProjectState {
 
   if (!changed) return state
   return { ...state, groups, gif, promptRun }
+}
+
+/* ------------------------------------------------------------------ */
+/* 商品历史与清空本轮                                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 把当前合成结果记入历史（最新在前）。
+ * 同一 GIF 文件重复保存时只更新名称，保留原 id 与首次保存时间，不重复追加；没有 GIF 文件时原样返回。
+ */
+export function recordGifHistory(
+  history: GifHistoryEntry[],
+  gif: GifState,
+  label: string,
+  now: string = new Date().toISOString(),
+  id: string = `gifhist-${Math.random().toString(36).slice(2, 10)}`
+): GifHistoryEntry[] {
+  const file = gif.file
+  if (!file) return history
+  const existing = history.find((h) => h.file.id === file.id)
+  const entry: GifHistoryEntry = {
+    id: existing?.id ?? id,
+    label: label.trim(),
+    savedAt: existing?.savedAt ?? now,
+    file,
+    width: gif.width ?? file.width,
+    height: gif.height ?? file.height,
+    frameDurationMs: gif.frameDurationMs,
+    outputLongEdge: gif.outputLongEdge
+  }
+  return existing ? history.map((h) => (h.file.id === file.id ? entry : h)) : [entry, ...history]
+}
+
+/**
+ * 清空本轮商品数据，供同一模板继续处理下一个商品：
+ * 清空参考图、提示词、三组生成结果与当前 GIF；保留模板图片与蒙版、供应商选择、GIF 输出偏好与历史记录。
+ * 额外指令（extraInstruction）按商品填写，随本轮一并清空。
+ */
+export function clearRoundState(
+  state: ProjectState,
+  now: string = new Date().toISOString()
+): ProjectState {
+  const base = createDefaultProjectState(state.name, state.id, state.createdAt)
+  const settings: ProjectSettings = {}
+  if (state.settings.textProviderId) settings.textProviderId = state.settings.textProviderId
+  if (state.settings.imageProviderId) settings.imageProviderId = state.settings.imageProviderId
+  return {
+    ...state,
+    updatedAt: now,
+    productRefs: [],
+    prompts: [],
+    promptRun: { status: 'idle' },
+    groups: base.groups,
+    gif: {
+      status: 'idle',
+      frameDurationMs: state.gif.frameDurationMs,
+      outputLongEdge: state.gif.outputLongEdge,
+      stale: false
+    },
+    settings
+  }
 }

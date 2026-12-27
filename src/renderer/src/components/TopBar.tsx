@@ -36,7 +36,7 @@ export function TopBar({ onOpenSettings }: { onOpenSettings: () => void }): Reac
         </span>
         {editing ? (
           <input
-            aria-label="项目名称"
+            aria-label="模板名称"
             className="wb-input h-7 w-56 py-0 text-sm"
             value={draft}
             maxLength={120}
@@ -52,10 +52,10 @@ export function TopBar({ onOpenSettings }: { onOpenSettings: () => void }): Reac
           <button
             type="button"
             onClick={startEdit}
-            title="点击重命名项目"
+            title="点击重命名模板"
             className="group inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-sm font-medium hover:bg-[var(--wb-surface-2)]"
           >
-            <span className="truncate">{project?.name ?? '未命名项目'}</span>
+            <span className="truncate">{project?.name ?? '未命名模板'}</span>
             <Pencil
               className="h-3 w-3 shrink-0 text-[var(--wb-text-faint)] group-hover:text-[var(--wb-text-muted)]"
               aria-hidden="true"
@@ -100,7 +100,7 @@ export function TopBar({ onOpenSettings }: { onOpenSettings: () => void }): Reac
           icon={<FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />}
           onClick={() => void closeProject()}
         >
-          项目列表
+          模板列表
         </Button>
         <Button
           size="sm"

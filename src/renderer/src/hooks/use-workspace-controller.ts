@@ -4,10 +4,12 @@ import {
   GIF_FRAME_DURATIONS_MS,
   GIF_OUTPUT_LONG_EDGES,
   canOpenCompositor,
+  clearRoundState,
   defaultSlotTransforms,
   invalidateGif,
   moveSelectedTile,
   nextTileSelection,
+  recordGifHistory,
   type BuyerShowGroup,
   type BuyerShowTile,
   type GifFrameDurationMs,
@@ -86,6 +88,10 @@ export type WorkspaceController = {
   setGifOutputLongEdge(px: GifOutputLongEdge): void
   encodeGif(): Promise<void>
   cancelGif(): Promise<void>
+  /** 把当前合成好的 GIF 记入本模板的历史记录（同一文件重复保存只更新名称） */
+  saveGifToHistory(label: string): ActionResult
+  /** 清空本轮商品数据，保留模板、蒙版、供应商设置、GIF 偏好与历史记录 */
+  clearRound(): ActionResult
   dispose(): void
 }
 
@@ -751,6 +757,38 @@ export function createWorkspaceController(
     )
   }
 
+  function saveGifToHistory(label: string): ActionResult {
+    const project = store.getState().currentProject
+    if (!project) return { error: '没有打开的项目' }
+    if (gifRun) return { error: '正在合成 GIF，请稍候再保存' }
+    if (!project.gif.file) return { error: '还没有合成 GIF，无法保存' }
+    const now = new Date().toISOString()
+    const id = makeTaskId('gifhist')
+    updateProject(
+      project.id,
+      (p) =>
+        p.gif.file
+          ? { ...p, gifHistory: recordGifHistory(p.gifHistory, p.gif, label, now, id) }
+          : p,
+      true
+    )
+    return {}
+  }
+
+  function clearRound(): ActionResult {
+    const project = store.getState().currentProject
+    if (!project) return { error: '没有打开的项目' }
+    const promptGenerating = promptRun !== null || project.promptRun.status === 'generating'
+    const imagesRunning =
+      groupRuns.size > 0 ||
+      project.groups.some((g) => g.status === 'generating' || g.status === 'splitting')
+    if (promptGenerating || imagesRunning || gifRun) {
+      return { error: '仍有任务在进行，请先取消或等待完成后再清空' }
+    }
+    updateProject(project.id, (p) => clearRoundState(p, new Date().toISOString()), true)
+    return {}
+  }
+
   function dispose(): void {
     if (disposed) return
     disposed = true
@@ -789,6 +827,8 @@ export function createWorkspaceController(
     setGifOutputLongEdge,
     encodeGif,
     cancelGif,
+    saveGifToHistory,
+    clearRound,
     dispose
   }
 }
@@ -846,6 +886,9 @@ export function createControllerHandle(factory: () => WorkspaceController): Cont
     cancelGif: async () => {
       await current?.cancelGif()
     },
+    saveGifToHistory: (label) =>
+      current ? current.saveGifToHistory(label) : { error: '工作区尚未就绪' },
+    clearRound: () => (current ? current.clearRound() : { error: '工作区尚未就绪' }),
     dispose: () => {
       const c = current
       current = null

@@ -23,6 +23,7 @@ const ELECTRON_BIN = join(ROOT, 'node_modules', 'electron', 'dist', 'electron.ex
 type ProjectJson = {
   id: string
   name: string
+  productRefs?: unknown[]
   prompts: Array<{ text: string }>
   templates: Array<{
     media?: { path: string }
@@ -46,6 +47,16 @@ type ProjectJson = {
     outputLongEdge: number
     stale: boolean
   }
+  gifHistory?: Array<{
+    id: string
+    label: string
+    savedAt: string
+    file: { id: string; path: string; name: string }
+    width: number
+    height: number
+    frameDurationMs: number
+    outputLongEdge: number
+  }>
 }
 
 async function launchApp(userData: string): Promise<ElectronApplication> {
@@ -134,9 +145,13 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     await configureMockProviders(page, mock)
     await expect(page.getByText('设置已保存')).toBeVisible()
 
-    /* 2. 新建项目 */
-    await page.fill('#new-project-name', 'E2E 买家秀项目')
-    await page.getByRole('button', { name: '新建项目', exact: true }).click()
+    /* 1.5 图标首页 → 点「动图」进入模板列表 */
+    await expect(page.getByTestId('feature-gif')).toBeVisible()
+    await page.getByTestId('feature-gif').click()
+
+    /* 2. 新建模板 */
+    await page.fill('#new-template-name', 'E2E 买家秀项目')
+    await page.getByRole('button', { name: '新建模板', exact: true }).click()
     await expect(page.getByTestId('left-panel')).toBeVisible()
 
     /* 3. 左栏导入 2 张商品参考图 */
@@ -295,8 +310,10 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     app = await launchApp(userData)
     page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
-    await expect(page.getByTestId('project-card')).toHaveCount(1)
-    await page.getByRole('button', { name: '打开项目 E2E 买家秀项目' }).click()
+    await expect(page.getByTestId('feature-gif')).toBeVisible()
+    await page.getByTestId('feature-gif').click()
+    await expect(page.getByTestId('template-card')).toHaveCount(1)
+    await page.getByRole('button', { name: '打开模板 E2E 买家秀项目' }).click()
     await expect(page.getByTestId('workflow')).toBeVisible()
     await expect(page.getByLabel('提示词 1 内容', { exact: true })).toHaveValue(/修改后的提示词 A1/)
     await expect(page.getByTestId('prompt-card-3')).toContainText('C3')
@@ -345,7 +362,8 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     app = await launchApp(userData)
     page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
-    await page.getByRole('button', { name: '打开项目 E2E 买家秀项目' }).click()
+    await page.getByTestId('feature-gif').click()
+    await page.getByRole('button', { name: '打开模板 E2E 买家秀项目' }).click()
     await expect(page.getByTestId('group-status-1')).toHaveText(/已中断/, { timeout: 20_000 })
     await expect(page.getByTestId('group-status-2')).toHaveText(/已中断/)
     await expect(page.getByTestId('group-status-3')).toHaveText(/已中断/)
@@ -359,6 +377,88 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     await page.getByTestId('group-card-1').getByRole('button', { name: '重试本组' }).click()
     await expect(page.getByTestId('group-status-1')).toHaveText(/已就绪/, { timeout: 40_000 })
     await expect(page.getByTestId('group-status-2')).toHaveText(/已中断/)
+
+    /* 13. 保存 GIF 到历史 → 历史可再次另存 → 清空本轮（模板与历史保留） */
+    await page.getByTestId('save-gif-button').click()
+    const saveDialog = page.getByRole('dialog')
+    await expect(saveDialog).toBeVisible()
+    await saveDialog.getByTestId('gif-history-label-input').fill('第一件商品')
+    await saveDialog.getByTestId('confirm-save-gif-button').click()
+    await expect(saveDialog).toBeHidden()
+    await expect(page.getByTestId('gif-saved-badge')).toBeVisible()
+    await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
+    await expect(page.getByTestId('gif-history-label')).toHaveText('第一件商品')
+    await expect
+      .poll(async () => (await readProject(userData)).gifHistory?.length ?? 0, { timeout: 10_000 })
+      .toBe(1)
+    const historyEntry = (await readProject(userData)).gifHistory![0]
+    expect(historyEntry.label).toBe('第一件商品')
+    expect(historyEntry.file.path).toBe(gifFile)
+    expect(historyEntry.width).toBe(480)
+    expect(historyEntry.height).toBe(640)
+    expect(historyEntry.frameDurationMs).toBe(1000)
+
+    const historyExport = join(workDir, 'history-copy.gif')
+    await patchSaveDialog(app, historyExport)
+    await page.getByTestId('gif-history-saveas').click()
+    await expect.poll(async () => existsSync(historyExport), { timeout: 10_000 }).toBe(true)
+    expect((await readFile(historyExport)).equals(gifBytes)).toBe(true)
+
+    await page.getByTestId('clear-round-button').click()
+    const clearDialog = page.getByRole('dialog')
+    await expect(clearDialog).toBeVisible()
+    await clearDialog.getByRole('button', { name: '清空，换下一个商品' }).click()
+    await expect(clearDialog).toBeHidden()
+    await expect(page.getByTestId('product-ref-item')).toHaveCount(0)
+    await expect(page.getByTestId('prompt-card-1')).toHaveCount(0)
+    await expect(page.getByTestId('group-status-1')).toHaveText(/待生成/)
+    await expect(page.getByTestId('group-status-3')).toHaveText(/待生成/)
+    await expect(page.getByTestId('gif-preview')).toHaveCount(0)
+    // 模板图片与蒙版、历史记录保留
+    await expect(page.getByTestId('template-slot-1').getByText('蒙版已配置')).toBeVisible()
+    await expect(page.getByTestId('template-slot-3').getByText('来自模板库')).toBeVisible()
+    await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
+    await expect(page.getByTestId('clear-round-button')).toBeDisabled()
+    await expect
+      .poll(
+        async () => {
+          const p = await readProject(userData)
+          return {
+            refs: p.productRefs?.length ?? 0,
+            prompts: p.prompts.length,
+            gifStatus: p.gif.status,
+            hasFile: Boolean(p.gif.file),
+            history: p.gifHistory?.length ?? 0
+          }
+        },
+        { timeout: 10_000 }
+      )
+      .toEqual({ refs: 0, prompts: 0, gifStatus: 'idle', hasFile: false, history: 1 })
+    // 只清空界面数据：本轮文件仍在磁盘
+    expect(existsSync(join(projectDir, gifFile))).toBe(true)
+
+    /* 14. 同一个模板继续处理下一个商品 */
+    mock.reset()
+    await patchOpenDialog(app, [ref1])
+    await page.getByRole('button', { name: '导入商品参考图' }).click()
+    await expect(page.getByTestId('product-ref-item')).toHaveCount(1)
+    await page.getByRole('button', { name: '一键生成提示词' }).click()
+    await expect(page.getByTestId('prompt-card-3')).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('button', { name: '一键生成图片' }).click()
+    for (const i of [1, 2, 3]) {
+      await expect(page.getByTestId(`group-status-${i}`)).toHaveText(/已就绪/, { timeout: 40_000 })
+    }
+    await page.getByTestId('encode-gif-button').click()
+    await expect(page.getByTestId('gif-ready-badge')).toBeVisible({ timeout: 90_000 })
+    await page.getByTestId('save-gif-button').click()
+    const saveDialog2 = page.getByRole('dialog')
+    await expect(saveDialog2).toBeVisible()
+    await saveDialog2.getByTestId('gif-history-label-input').fill('第二件商品')
+    await saveDialog2.getByTestId('confirm-save-gif-button').click()
+    await expect(saveDialog2).toBeHidden()
+    await expect(page.getByTestId('gif-history-item')).toHaveCount(2)
+    await expect(page.getByTestId('gif-history-item').first()).toContainText('第二件商品')
+    await expect(page.getByTestId('gif-history-item').nth(1)).toContainText('第一件商品')
   } finally {
     await app.close().catch(() => undefined)
     await mock.close()

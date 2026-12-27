@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LauncherHome } from './components/LauncherHome'
 import { ProjectHome } from './components/ProjectHome'
 import { SettingsDialog, type ThemeMode } from './components/SettingsDialog'
 import { Toaster } from './components/ui/Toast'
@@ -46,7 +47,9 @@ export default function App(): React.JSX.Element {
 
   return (
     <>
-      {view === 'workspace' && hasProject ? (
+      {view === 'launcher' ? (
+        <LauncherHome onOpenSettings={openSettings} />
+      ) : view === 'workspace' && hasProject ? (
         <Workspace onOpenSettings={openSettings} />
       ) : (
         <ProjectHome onOpenSettings={openSettings} />

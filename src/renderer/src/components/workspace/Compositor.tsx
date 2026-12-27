@@ -25,6 +25,7 @@ import {
   useDecodedImages,
   type Size
 } from '../../hooks/use-compositor'
+import type { ActionResult } from '../../hooks/use-workspace-controller'
 import { mediaUrl } from '../../lib/media'
 import { cn } from '../../lib/cn'
 import { Button } from '../ui/Button'
@@ -35,11 +36,15 @@ export type CompositorProps = {
   state: ProjectState
   gifBusy: boolean
   gifProgress: number | null
+  /** 提示词/出图/切图中：此时不能保存历史或清空本轮 */
+  roundBusy: boolean
   onTransformChange: (groupIndex: 0 | 1 | 2, slotIndex: 0 | 1 | 2, transform: SlotTransform) => void
   onSetFrameDuration: (ms: GifFrameDurationMs) => void
   onSetOutputLongEdge: (px: GifOutputLongEdge) => void
   onEncodeGif: () => void
   onCancelGif: () => void
+  onSaveGif: (label: string) => ActionResult
+  onClearRound: () => ActionResult
   onOpenMaskEditor: (index: 0 | 1 | 2) => void
 }
 
@@ -57,11 +62,14 @@ export function Compositor({
   state,
   gifBusy,
   gifProgress,
+  roundBusy,
   onTransformChange,
   onSetFrameDuration,
   onSetOutputLongEdge,
   onEncodeGif,
   onCancelGif,
+  onSaveGif,
+  onClearRound,
   onOpenMaskEditor
 }: CompositorProps): React.JSX.Element {
   const [tab, setTab] = useState<0 | 1 | 2>(0)
@@ -465,10 +473,13 @@ export function Compositor({
             aspectError={aspectError}
             gifBusy={gifBusy}
             gifProgress={gifProgress}
+            roundBusy={roundBusy}
             onSetFrameDuration={onSetFrameDuration}
             onSetOutputLongEdge={onSetOutputLongEdge}
             onEncode={onEncodeGif}
             onCancel={onCancelGif}
+            onSaveGif={onSaveGif}
+            onClearRound={onClearRound}
           />
         </div>
       </div>

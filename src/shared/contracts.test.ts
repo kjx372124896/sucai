@@ -4,6 +4,7 @@ import {
   GIF_OUTPUT_LONG_EDGES,
   SELECTION_LIMIT_ERROR,
   canOpenCompositor,
+  clearRoundState,
   createDefaultProjectState,
   invalidateGif,
   isValidMask,
@@ -12,6 +13,7 @@ import {
   nextTileSelection,
   normalizeProjectState,
   parsePromptResponse,
+  recordGifHistory,
   type BuyerShowGroup,
   type MediaAsset,
   type ProjectState,
@@ -371,5 +373,145 @@ describe('invalidateGif & markInterruptedTasks', () => {
     // 原状态不被修改
     expect(s.groups[0].status).toBe('generating')
     expect(s.gif.status).toBe('encoding')
+  })
+})
+
+describe('gif history & clear round', () => {
+  function stateWithRound(): ProjectState {
+    const s = makeReadyState()
+    s.productRefs = [{ ...asset('ref1', 'assets/ref1.png'), order: 1 }]
+    s.prompts = [
+      { id: 'pr0', index: 0, scene: 'a', person: 'b', text: 't1' },
+      { id: 'pr1', index: 1, scene: 'a', person: 'b', text: 't2' },
+      { id: 'pr2', index: 2, scene: 'a', person: 'b', text: 't3' }
+    ]
+    s.settings = {
+      textProviderId: 'text-1',
+      imageProviderId: 'img-1',
+      extraInstruction: '突出面料'
+    }
+    s.templates[0] = { ...s.templates[0], libraryEntryId: 'lib-0' }
+    s.gif = {
+      status: 'ready',
+      file: asset('gif-1', 'exports/a.gif'),
+      width: 100,
+      height: 100,
+      bytes: 10,
+      frameDurationMs: 1000,
+      outputLongEdge: 1080,
+      stale: false
+    }
+    return s
+  }
+
+  it('default state has empty gifHistory and normalize keeps valid entries', () => {
+    const s = createDefaultProjectState('x', 'y', '2026-01-01T00:00:00.000Z')
+    expect(s.gifHistory).toEqual([])
+    expect(normalizeProjectState({ ...makeReadyState(), gifHistory: 'oops' }).gifHistory).toEqual(
+      []
+    )
+
+    const entry = {
+      id: 'h1',
+      label: '白色 L 码',
+      savedAt: '2026-02-01T00:00:00.000Z',
+      file: asset('gif-1', 'exports/a.gif'),
+      width: 480,
+      height: 640,
+      frameDurationMs: 1000 as const,
+      outputLongEdge: 1080 as const
+    }
+    const normalized = normalizeProjectState({
+      ...makeReadyState(),
+      gifHistory: [entry, { id: 'bad' }, null, { file: asset('gif-2', 'exports/b.gif') }]
+    })
+    expect(normalized.gifHistory).toHaveLength(2)
+    expect(normalized.gifHistory[0]).toEqual(entry)
+    expect(normalized.gifHistory[1]).toMatchObject({
+      file: asset('gif-2', 'exports/b.gif'),
+      label: '',
+      width: 100,
+      height: 100,
+      frameDurationMs: 2000,
+      outputLongEdge: 1600
+    })
+    expect(normalized.gifHistory[1].id).toBeTruthy()
+  })
+
+  it('recordGifHistory prepends a new entry, then updates the same gif in place on re-save', () => {
+    const s = stateWithRound()
+    const first = recordGifHistory([], s.gif, '  白色 L 码  ', '2026-02-01T00:00:00.000Z', 'h1')
+    expect(first).toHaveLength(1)
+    expect(first[0]).toEqual({
+      id: 'h1',
+      label: '白色 L 码',
+      savedAt: '2026-02-01T00:00:00.000Z',
+      file: s.gif.file,
+      width: 100,
+      height: 100,
+      frameDurationMs: 1000,
+      outputLongEdge: 1080
+    })
+
+    const updated = recordGifHistory(first, s.gif, '白色 XL', '2026-02-02T00:00:00.000Z', 'h2')
+    expect(updated).toHaveLength(1)
+    expect(updated[0]).toMatchObject({
+      id: 'h1',
+      label: '白色 XL',
+      savedAt: '2026-02-01T00:00:00.000Z'
+    })
+
+    const secondGif = { ...s.gif, file: asset('gif-2', 'exports/b.gif') }
+    const withTwo = recordGifHistory(updated, secondGif, '黑色 M', '2026-02-03T00:00:00.000Z', 'h3')
+    expect(withTwo.map((h) => h.id)).toEqual(['h3', 'h1'])
+    expect(withTwo[0].label).toBe('黑色 M')
+
+    const none = recordGifHistory(
+      withTwo,
+      { ...s.gif, file: undefined },
+      'x',
+      '2026-02-04T00:00:00.000Z',
+      'h4'
+    )
+    expect(none).toBe(withTwo)
+  })
+
+  it('clearRoundState clears the round but keeps templates, provider settings, gif preferences and history', () => {
+    const s = stateWithRound()
+    s.gifHistory = recordGifHistory([], s.gif, '白色 L 码', '2026-02-01T00:00:00.000Z', 'h1')
+    const cleared = clearRoundState(s, '2026-03-01T00:00:00.000Z')
+
+    expect(cleared.productRefs).toEqual([])
+    expect(cleared.prompts).toEqual([])
+    expect(cleared.promptRun).toEqual({ status: 'idle' })
+    for (const g of cleared.groups) {
+      expect(g.status).toBe('idle')
+      expect(g.selected).toEqual([])
+      expect(g.tiles).toBeUndefined()
+      expect(g.result).toBeUndefined()
+      expect(g.taskId).toBeUndefined()
+      expect(g.error).toBeUndefined()
+      expect(g.transforms).toEqual([
+        { offsetX: 0, offsetY: 0, scale: 1 },
+        { offsetX: 0, offsetY: 0, scale: 1 },
+        { offsetX: 0, offsetY: 0, scale: 1 }
+      ])
+    }
+    expect(cleared.gif).toEqual({
+      status: 'idle',
+      frameDurationMs: 1000,
+      outputLongEdge: 1080,
+      stale: false
+    })
+    expect(cleared.settings).toEqual({ textProviderId: 'text-1', imageProviderId: 'img-1' })
+    expect(cleared.templates).toEqual(s.templates)
+    expect(cleared.gifHistory).toEqual(s.gifHistory)
+    expect(cleared.id).toBe(s.id)
+    expect(cleared.name).toBe(s.name)
+    expect(cleared.createdAt).toBe(s.createdAt)
+    expect(cleared.updatedAt).toBe('2026-03-01T00:00:00.000Z')
+    // 原状态不被修改
+    expect(s.productRefs).toHaveLength(1)
+    expect(s.gif.status).toBe('ready')
   })
 })

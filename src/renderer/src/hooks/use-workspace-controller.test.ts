@@ -949,3 +949,151 @@ describe('createControllerHandle (React StrictMode lifecycle)', () => {
     expect(log).toEqual(['create', 'dispose'])
   })
 })
+
+describe('workspace controller: gif history & clear round', () => {
+  async function withReadyGif() {
+    const t = setup(composableState())
+    await openProject(t.store)
+    await t.controller.encodeGif()
+    return t
+  }
+
+  it('records the finished gif in history and updates the label instead of duplicating', async () => {
+    const t = await withReadyGif()
+    expect(t.controller.saveGifToHistory('  白色 L 码 ')).toEqual({})
+    let p = t.store.getState().currentProject!
+    expect(p.gifHistory).toHaveLength(1)
+    expect(p.gifHistory[0]).toMatchObject({
+      label: '白色 L 码',
+      file: { id: 'gif-1', path: 'exports/gif-1.gif' },
+      width: 100,
+      height: 50,
+      frameDurationMs: 1000,
+      outputLongEdge: 1440
+    })
+    expect(p.gifHistory[0].id).toBeTruthy()
+    expect(p.gifHistory[0].savedAt).toBeTruthy()
+
+    expect(t.controller.saveGifToHistory('白色 XL')).toEqual({})
+    p = t.store.getState().currentProject!
+    expect(p.gifHistory).toHaveLength(1)
+    expect(p.gifHistory[0].label).toBe('白色 XL')
+  })
+
+  it('rejects saving to history without a gif file or while encoding', async () => {
+    const t = setup(composableState())
+    await openProject(t.store)
+    expect(t.controller.saveGifToHistory('x').error).toBeTruthy()
+    expect(t.store.getState().currentProject!.gifHistory).toEqual([])
+
+    let release!: (v: Uint8Array) => void
+    t.setEncodeGifBytes(
+      () =>
+        new Promise<Uint8Array>((resolve) => {
+          release = resolve
+        })
+    )
+    const running = t.controller.encodeGif()
+    await tick(5)
+    expect(t.controller.saveGifToHistory('x').error).toBeTruthy()
+    release(new Uint8Array([1, 2, 3]))
+    await running
+  })
+
+  it('clearRound resets the round, keeps templates/settings/history, and lets the next product reuse the template', async () => {
+    const t = await withReadyGif()
+    t.controller.saveGifToHistory('商品 A')
+    const before = t.store.getState().currentProject!
+    expect(t.controller.clearRound()).toEqual({})
+    let p = t.store.getState().currentProject!
+    expect(p.productRefs).toEqual([])
+    expect(p.prompts).toEqual([])
+    expect(
+      p.groups.every(
+        (g) =>
+          g.status === 'idle' &&
+          g.tiles === undefined &&
+          g.result === undefined &&
+          g.selected.length === 0
+      )
+    ).toBe(true)
+    expect(p.gif.status).toBe('idle')
+    expect(p.gif.file).toBeUndefined()
+    expect(p.gifHistory).toEqual(before.gifHistory)
+    expect(p.templates).toEqual(before.templates)
+    expect(p.settings).toEqual(before.settings)
+
+    // 下一个商品：同一模板直接继续生成
+    t.store
+      .getState()
+      .updateState((s) => ({ ...s, productRefs: [{ ...asset('ref-next'), order: 1 }] }))
+    await t.controller.generatePrompts()
+    expect(await t.controller.generateImages()).toEqual({})
+    await t.controller.encodeGif()
+    p = t.store.getState().currentProject!
+    expect(p.gif.status).toBe('ready')
+    expect(p.gif.file?.id).toBe('gif-1')
+    expect(p.gifHistory).toHaveLength(1)
+  })
+
+  it('clearRound refuses while prompts, images or gif encoding are running', async () => {
+    // 提示词生成中
+    const t1 = setup(composableState())
+    await openProject(t1.store)
+    let releasePrompt!: (v: Array<{ scene: string; person: string; prompt: string }>) => void
+    t1.setGeneratePrompts(
+      () =>
+        new Promise((resolve) => {
+          releasePrompt = resolve
+        })
+    )
+    const pRun = t1.controller.generatePrompts()
+    await tick(5)
+    expect(t1.controller.clearRound().error).toBeTruthy()
+    expect(t1.store.getState().currentProject!.productRefs.length).toBeGreaterThan(0)
+    const three = [
+      { scene: 'a', person: 'b', prompt: 'c' },
+      { scene: 'a', person: 'b', prompt: 'd' },
+      { scene: 'a', person: 'b', prompt: 'e' }
+    ]
+    releasePrompt(three)
+    await pRun
+    expect(t1.controller.clearRound()).toEqual({})
+
+    // 出图中
+    const t2 = setup(composableState())
+    await openProject(t2.store)
+    const releases: Array<(v: MediaAsset) => void> = []
+    t2.setGenerateImage(
+      () =>
+        new Promise((resolve) => {
+          releases.push(resolve)
+        })
+    )
+    const iRun = t2.controller.generateImages()
+    await tick(5)
+    expect(t2.controller.clearRound().error).toBeTruthy()
+    expect(releases).toHaveLength(3)
+    releases.forEach((release, i) => release(asset(`late-result-${i}`)))
+    await iRun
+    expect(t2.controller.clearRound()).toEqual({})
+
+    // GIF 编码中
+    const t3 = setup(composableState())
+    await openProject(t3.store)
+    let releaseGif!: (v: Uint8Array) => void
+    t3.setEncodeGifBytes(
+      () =>
+        new Promise<Uint8Array>((resolve) => {
+          releaseGif = resolve
+        })
+    )
+    const gRun = t3.controller.encodeGif()
+    await tick(5)
+    expect(t3.controller.clearRound().error).toBeTruthy()
+    expect(t3.store.getState().currentProject!.groups[0].status).toBe('ready')
+    releaseGif(new Uint8Array([1, 2, 3]))
+    await gRun
+    expect(t3.controller.clearRound()).toEqual({})
+  })
+})
