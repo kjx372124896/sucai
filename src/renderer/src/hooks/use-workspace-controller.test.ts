@@ -29,9 +29,30 @@ function projectWithPrompts(id = 'p1'): ProjectState {
   s.settings = { textProviderId: 'text-1', imageProviderId: 'img-1' }
   s.productRefs = [{ ...asset('ref1'), order: 1, path: 'assets/ref1.png' }]
   s.prompts = [
-    { id: 'pr0', index: 0, scene: '客厅', person: '女性', text: '提示词一' },
-    { id: 'pr1', index: 1, scene: '卧室', person: '男性', text: '提示词二' },
-    { id: 'pr2', index: 2, scene: '阳台', person: '老人', text: '提示词三' }
+    {
+      id: 'pr0',
+      index: 0,
+      scene: '客厅',
+      person: '女性',
+      text: '提示词一',
+      tagline: '原木风客厅实拍图\n这款沙发坐着太舒服'
+    },
+    {
+      id: 'pr1',
+      index: 1,
+      scene: '卧室',
+      person: '男性',
+      text: '提示词二',
+      tagline: '卧室暖光氛围感拉满\n面料柔软亲肤又耐看'
+    },
+    {
+      id: 'pr2',
+      index: 2,
+      scene: '阳台',
+      person: '老人',
+      text: '提示词三',
+      tagline: '阳台晒太阳太惬意了\n配色百搭怎么摆都好看'
+    }
   ]
   return s
 }
@@ -68,14 +89,26 @@ function setup(initial?: ProjectState, initialDefaults?: ProviderDefaults) {
   let generatePromptsImpl: (req: {
     projectId: string
     providerId: string
-  }) => Promise<GeneratePromptsResult> = async () => ({
-    tagline: '第一行八个字呀呀\n第二行八个字呀呀',
-    prompts: [
-      { scene: '新场景1', person: '新人物1', prompt: '新提示词1' },
-      { scene: '新场景2', person: '新人物2', prompt: '新提示词2' },
-      { scene: '新场景3', person: '新人物3', prompt: '新提示词3' }
-    ]
-  })
+  }) => Promise<GeneratePromptsResult> = async () => [
+    {
+      scene: '新场景1',
+      person: '新人物1',
+      prompt: '新提示词1',
+      tagline: '新推荐语一呀\n新推荐语二呀'
+    },
+    {
+      scene: '新场景2',
+      person: '新人物2',
+      prompt: '新提示词2',
+      tagline: '新推荐语三呀\n新推荐语四呀'
+    },
+    {
+      scene: '新场景3',
+      person: '新人物3',
+      prompt: '新提示词3',
+      tagline: '新推荐语五呀\n新推荐语六呀'
+    }
+  ]
   let splitImpl: (input: {
     projectId: string
     result: MediaAsset
@@ -221,7 +254,12 @@ describe('workspace controller: generate prompts', () => {
     const p = t.store.getState().currentProject!
     expect(p.prompts.map((x) => x.text)).toEqual(['新提示词1', '新提示词2', '新提示词3'])
     expect(p.prompts.map((x) => x.index)).toEqual([0, 1, 2])
-    expect(p.tagline).toBe('第一行八个字呀呀\n第二行八个字呀呀')
+    // 3 份提示词各带 1 条互不相同的推荐语
+    expect(p.prompts.map((x) => x.tagline)).toEqual([
+      '新推荐语一呀\n新推荐语二呀',
+      '新推荐语三呀\n新推荐语四呀',
+      '新推荐语五呀\n新推荐语六呀'
+    ])
     expect(p.promptRun).toEqual({ status: 'idle' })
     expect(t.promptCalls).toHaveLength(1)
     expect(t.promptCalls[0]).toMatchObject({ projectId: 'p1', providerId: 'text-1' })
@@ -547,7 +585,6 @@ function composableState(id = 'p1'): ProjectState {
     masksConfigured: true
   })) as ProjectState['templates']
   s.gif = { ...s.gif, outputLongEdge: 1440, frameDurationMs: 1000 }
-  s.tagline = '第一行八个字呀呀\n第二行八个字呀呀'
   s.groups = s.groups.map((g, i) => ({
     ...g,
     status: 'ready' as const,
@@ -905,25 +942,33 @@ describe('workspace controller: gif stale flag while encoding', () => {
   })
 })
 
-describe('workspace controller: tagline', () => {
-  it('updateTagline stores the text, ignores no-op writes, and marks an existing gif stale', async () => {
+describe('workspace controller: per-prompt taglines', () => {
+  it('updatePrompt stores a tagline on that prompt only and marks an existing gif stale; prompt text alone does not', async () => {
     const t = setup(composableState())
     await openProject(t.store)
     t.store.getState().updateState((p) => ({
       ...p,
       gif: { ...p.gif, status: 'ready', file: asset('gif', 'exports/a.gif'), stale: false }
     }))
-    // 相同的值不触发变化（不会误标过期）
-    t.controller.updateTagline('第一行八个字呀呀\n第二行八个字呀呀')
-    expect(t.store.getState().currentProject!.gif.stale).toBe(false)
+    // 只改提示词正文 / 场景 / 人物不影响画面，不标记过期
+    t.controller.updatePrompt(1, { text: '新的提示词正文' })
+    t.controller.updatePrompt(1, { scene: '新场景', person: '新人物' })
+    let p = t.store.getState().currentProject!
+    expect(p.prompts[1].text).toBe('新的提示词正文')
+    expect(p.gif.stale).toBe(false)
 
-    t.controller.updateTagline('春夏秋冬东南西北\n上下左右春夏秋冬')
-    const p = t.store.getState().currentProject!
-    expect(p.tagline).toBe('春夏秋冬东南西北\n上下左右春夏秋冬')
+    // 修改第 2 份提示词的推荐语 → 只改这一份，并让已有 GIF 过期
+    t.controller.updatePrompt(1, { tagline: '春夏秋冬东南西北\n上下左右春夏秋冬' })
+    p = t.store.getState().currentProject!
+    expect(p.prompts.map((x) => x.tagline)).toEqual([
+      '原木风客厅实拍图\n这款沙发坐着太舒服',
+      '春夏秋冬东南西北\n上下左右春夏秋冬',
+      '阳台晒太阳太惬意了\n配色百搭怎么摆都好看'
+    ])
     expect(p.gif.stale).toBe(true)
   })
 
-  it('marks the gif stale when the tagline is edited while encoding', async () => {
+  it('marks the gif stale when a prompt tagline is edited while encoding', async () => {
     const t = setup(composableState())
     await openProject(t.store)
     let release!: (v: Uint8Array) => void
@@ -935,7 +980,7 @@ describe('workspace controller: tagline', () => {
     )
     const running = t.controller.encodeGif()
     await tick(5)
-    t.controller.updateTagline('春夏秋冬东南西北\n上下左右春夏秋冬')
+    t.controller.updatePrompt(0, { tagline: '春夏秋冬东南西北\n上下左右春夏秋冬' })
     release(new Uint8Array([0x47, 0x49, 0x46]))
     await running
     const p = t.store.getState().currentProject!
@@ -969,7 +1014,7 @@ describe('workspace controller: tagline', () => {
     expect(t.store.getState().currentProject!.gif.stale).toBe(true)
   })
 
-  it('generatePrompts writes the tagline with the prompts and invalidates an existing gif', async () => {
+  it('generatePrompts writes 3 taglines with the prompts and invalidates an existing gif', async () => {
     const t = setup(composableState())
     await openProject(t.store)
     t.store.getState().updateState((p) => ({
@@ -978,7 +1023,11 @@ describe('workspace controller: tagline', () => {
     }))
     await t.controller.generatePrompts()
     const p = t.store.getState().currentProject!
-    expect(p.tagline).toBe('第一行八个字呀呀\n第二行八个字呀呀')
+    expect(p.prompts.map((x) => x.tagline)).toEqual([
+      '新推荐语一呀\n新推荐语二呀',
+      '新推荐语三呀\n新推荐语四呀',
+      '新推荐语五呀\n新推荐语六呀'
+    ])
     expect(p.prompts.map((x) => x.text)).toEqual(['新提示词1', '新提示词2', '新提示词3'])
     expect(p.gif.stale).toBe(true)
   })
@@ -1125,8 +1174,8 @@ describe('workspace controller: gif auto-save, clear round & history', () => {
     ).toBe(true)
     expect(p.gif.status).toBe('idle')
     expect(p.gif.file).toBeUndefined()
-    // 推荐语属于本轮商品内容，随清空重置；模板与文字蒙版保留
-    expect(p.tagline).toBe('')
+    // 推荐语随提示词属于本轮商品内容，清空后一并清除；模板与文字蒙版保留
+    expect(p.prompts).toEqual([])
     expect(p.gifHistory).toEqual(before.gifHistory)
     expect(p.templates).toEqual(before.templates)
     expect(p.settings).toEqual(before.settings)
@@ -1169,11 +1218,11 @@ describe('workspace controller: gif auto-save, clear round & history', () => {
     expect(t1.controller.clearRound().error).toBeTruthy()
     expect(t1.store.getState().currentProject!.productRefs.length).toBeGreaterThan(0)
     const three = [
-      { scene: 'a', person: 'b', prompt: 'c' },
-      { scene: 'a', person: 'b', prompt: 'd' },
-      { scene: 'a', person: 'b', prompt: 'e' }
+      { scene: 'a', person: 'b', prompt: 'c', tagline: '第一行八个字呀呀\n第二行八个字呀呀' },
+      { scene: 'a', person: 'b', prompt: 'd', tagline: '第一行八个字呀呀\n第二行八个字呀呀' },
+      { scene: 'a', person: 'b', prompt: 'e', tagline: '第一行八个字呀呀\n第二行八个字呀呀' }
     ]
-    releasePrompt({ tagline: '第一行八个字呀呀\n第二行八个字呀呀', prompts: three })
+    releasePrompt(three)
     await pRun
     expect(t1.controller.clearRound()).toEqual({})
 

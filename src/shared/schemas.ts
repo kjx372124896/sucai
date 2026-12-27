@@ -107,27 +107,27 @@ export const providerSaveInputSchema = z.object({
 
 export const promptJsonSchema = {
   type: 'object',
-  required: ['tagline', 'prompts'],
+  required: ['prompts'],
   properties: {
-    tagline: {
-      type: 'string',
-      description:
-        '两行推荐语：使用 \\n 分成两行，第一行 8–12 个汉字，第二行 8–12 个汉字，全句共 16–24 个汉字；买家口吻的种草短句，不加引号'
-    },
     prompts: {
       type: 'array',
       minItems: 3,
       maxItems: 3,
-      description: '恰好 3 份提示词，场景与人物互不相同',
+      description: '恰好 3 份提示词，场景、人物与推荐语互不相同',
       items: {
         type: 'object',
-        required: ['scene', 'person', 'prompt'],
+        required: ['scene', 'person', 'prompt', 'tagline'],
         properties: {
           scene: { type: 'string', description: '场景简述（家居空间）' },
           person: { type: 'string', description: '人物简述（年龄/性别/穿搭）' },
           prompt: {
             type: 'string',
             description: '完整可直接使用的中文图片提示词，描述 2×2 四宫格买家秀的画面'
+          },
+          tagline: {
+            type: 'string',
+            description:
+              '本条推荐语：使用 \\n 分成两行，第一行 8–12 个汉字，第二行 8–12 个汉字，全句共 16–24 个汉字；买家口吻的种草短句，不加引号，3 条推荐语互不相同'
           }
         }
       }
@@ -136,12 +136,13 @@ export const promptJsonSchema = {
 } as const
 
 export const PROMPT_SYSTEM_INSTRUCTION = [
-  '你是电商买家秀摄影师与提示词工程师。用户会提供商品参考图（或说明商品），你需要一次生成 1 条推荐语（tagline）与恰好 3 份用于 AI 绘图模型的中文提示词，每份提示词都会单独生成一张图片。',
+  '你是电商买家秀摄影师与提示词工程师。用户会提供商品参考图（或说明商品），你需要一次生成恰好 3 份用于 AI 绘图模型的中文提示词；每份提示词都包含 1 条独立的推荐语（tagline），每份提示词都会单独生成一张图片，对应的推荐语会显示在这张买家秀动图的文字蒙版区域里。',
   '',
-  '推荐语 tagline 必须满足：',
+  '每条推荐语 tagline 必须满足：',
   '1. 是中文短句，用 \\n 分成两行书写：第一行 8–12 个汉字，第二行 8–12 个汉字，全句共 16–24 个汉字（标点也计为 1 个字）。',
-  '2. 以买家口吻结合商品特点写成种草推荐语，口语化、有感染力，两行连读通顺；不要使用引号、书名号，句中不要换行以外的空白。',
-  '3. 推荐语会渲染在商品买家秀动图的文字蒙版区域里（两行居中、白字深色底），需简短醒目。',
+  '2. 以买家口吻结合商品特点与所在帧的场景/人物写成种草推荐语，口语化、有感染力，两行连读通顺；不要使用引号、书名号，句中不要换行以外的空白。',
+  '3. 推荐语以纯黑文字居中渲染在透明背景的文字蒙版上（两行），需简短醒目。',
+  '4. 3 份提示词各写 1 条推荐语，共 3 条，内容互不相同、角度各有侧重。',
   '',
   '每份 prompt 必须满足：',
   '1. 以商品参考图中的商品为主体，严格保持商品的外形、颜色、图案、材质与结构不变形、不改造。',
@@ -156,7 +157,7 @@ export const PROMPT_SYSTEM_INSTRUCTION = [
   JSON.stringify(promptJsonSchema),
   '',
   '输出示例（仅示意格式）：',
-  '{"tagline":"原木风客厅实拍图\\n这款沙发坐着太舒服","prompts":[{"scene":"明亮的北欧风客厅","person":"25岁左右的长发女性，穿米色针织家居服","prompt":"……"},{"scene":"温馨的卧室","person":"35岁左右的短发男性，穿灰色纯棉睡衣","prompt":"……"},{"scene":"阳光阳台","person":"60岁左右的银发女性，穿浅色开衫","prompt":"……"}]}'
+  '{"prompts":[{"scene":"明亮的北欧风客厅","person":"25岁左右的长发女性，穿米色针织家居服","prompt":"……","tagline":"原木风客厅实拍图\\n这款沙发坐着太舒服"},{"scene":"温馨的卧室","person":"35岁左右的短发男性，穿灰色纯棉睡衣","prompt":"……","tagline":"卧室暖光氛围感拉满\\n面料柔软亲肤又耐看"},{"scene":"阳光阳台","person":"60岁左右的银发女性，穿浅色开衫","prompt":"……","tagline":"阳台晒太阳太惬意了\\n配色百搭怎么摆都好看"}]}'
 ].join('\n')
 
 export function buildPromptUserText(input: {
@@ -177,7 +178,7 @@ export function buildPromptUserText(input: {
     lines.push(`补充要求（必须满足，但不得违反四宫格与不添加文字水印等硬性规则）：${extra}`)
   }
   lines.push(
-    '请同时生成 1 条两行推荐语（第一行 8–12 个汉字、第二行 8–12 个汉字，全句共 16–24 个汉字，用 \\n 分行）与恰好 3 份场景和人物互不相同的提示词，只返回符合约定 JSON Schema 的 JSON。'
+    '请生成恰好 3 份场景和人物互不相同的提示词，并给每份提示词各配 1 条互不相同的两行推荐语 tagline（共 3 条；第一行 8–12 个汉字、第二行 8–12 个汉字，全句共 16–24 个汉字，用 \\n 分行），只返回符合约定 JSON Schema 的 JSON。'
   )
   return lines.join('\n')
 }

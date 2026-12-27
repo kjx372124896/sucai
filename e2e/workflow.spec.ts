@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  MOCK_TAGLINE,
+  MOCK_TAGLINES,
   makeQuadGridPng,
   makeSolidPng,
   startMockProvider,
@@ -25,8 +25,7 @@ type ProjectJson = {
   id: string
   name: string
   productRefs?: unknown[]
-  prompts: Array<{ text: string }>
-  tagline?: string
+  prompts: Array<{ text: string; tagline?: string }>
   templates: Array<{
     media?: { path: string }
     masks: unknown[]
@@ -168,7 +167,7 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await page.getByRole('button', { name: '导入商品参考图' }).click()
     await expect(page.getByTestId('product-ref-item')).toHaveCount(2)
 
-    /* 4. 上传 3 张模板并保存默认蒙版（含文字蒙版；模板 1/3 的文字蒙版拖动后保存，模板 3 随后验证模板库复用） */
+    /* 4. 上传 3 张模板并保存默认蒙版（含文字蒙版）；再编辑模板 1 并用「应用到其他模板」一键同步到模板 2、3 */
     for (const [i, tpl] of [tpl1, tpl2, tpl3].entries()) {
       await patchOpenDialog(app, [tpl])
       await page.getByRole('button', { name: `上传模板 ${i + 1}` }).click()
@@ -178,41 +177,67 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
       await expect(editor.getByTestId('mask-box-2')).toBeVisible()
       await expect(editor.getByTestId('mask-box-3')).toBeVisible()
       // 新增的文字蒙版区域：默认是一条位于底部的横幅，可拖动与缩放
-      const textBox = editor.getByTestId('text-mask-box')
-      await expect(textBox).toBeVisible()
+      await expect(editor.getByTestId('text-mask-box')).toBeVisible()
       await expect(editor.getByTestId('text-mask-handle')).toBeVisible()
-      if (i === 0 || i === 2) {
-        const box = await textBox.boundingBox()
-        if (!box) throw new Error('无法获取文字蒙版位置')
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-        await page.mouse.down()
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 24, {
-          steps: 6
-        })
-        await page.mouse.up()
-        await expect(textBox).toHaveAttribute('aria-pressed', 'true')
-        await expect(editor.getByText('当前选中：文字蒙版')).toBeVisible()
+      // 上传第 1 张时其他模板还没有图片，没有可应用的目标
+      if (i === 0) {
+        await expect(editor.getByTestId('apply-masks-to-others-button')).toBeDisabled()
       }
       await editor.getByRole('button', { name: '保存蒙版' }).click()
       await expect(editor).toBeHidden({ timeout: 15_000 })
       await expect(page.getByTestId(`template-slot-${i + 1}`).getByText('蒙版已配置')).toBeVisible()
     }
-    // 文字蒙版随蒙版一起保存：模板 1/3 被向上拖动（y < 0.8），模板 2 保持默认位置
+
+    // 重新打开模板 1 编辑器：拖动图片蒙版 1 与文字蒙版，然后一键应用到其他模板
+    await page.getByTestId('template-slot-1').getByRole('button', { name: '编辑蒙版' }).click()
+    const editor1 = page.getByRole('dialog')
+    await expect(editor1.getByTestId('text-mask-box')).toBeVisible()
+    const dragInEditor = async (testId: string, dx: number, dy: number): Promise<void> => {
+      const box = await editor1.getByTestId(testId).boundingBox()
+      if (!box) throw new Error(`无法获取 ${testId} 的位置`)
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 6 })
+      await page.mouse.up()
+    }
+    await dragInEditor('mask-box-1', 24, -12)
+    await expect(editor1.getByTestId('mask-box-1')).toHaveAttribute('aria-pressed', 'true')
+    await dragInEditor('text-mask-box', 0, -24)
+    await expect(editor1.getByTestId('text-mask-box')).toHaveAttribute('aria-pressed', 'true')
+    await expect(editor1.getByText('当前选中：文字蒙版')).toBeVisible()
+
+    const applyButton = editor1.getByTestId('apply-masks-to-others-button')
+    await expect(applyButton).toBeEnabled()
+    await expect(applyButton).toContainText('2 个')
+    await applyButton.click()
+    const applyConfirm = page
+      .getByRole('dialog')
+      .filter({ has: page.getByRole('button', { name: '应用并保存' }) })
+    await expect(applyConfirm).toBeVisible()
+    await expect(applyConfirm).toContainText('模板 2、3')
+    await applyConfirm.getByRole('button', { name: '应用并保存' }).click()
+    await expect(applyConfirm).toBeHidden()
+    await expect(editor1).toBeHidden({ timeout: 15_000 })
+    await expect(page.getByText('蒙版已应用到模板 1、2、3')).toBeVisible()
+    // 应用后：模板 1/2/3 的 3 个图片蒙版与文字蒙版完全一致（模板 1 的拖动生效）
     await expect
       .poll(
         async () => {
-          const ts = (await readProject(userData)).templates.map((t) => t.textMask)
-          return (
-            ts.every((m) => Boolean(m)) &&
-            ts[0]!.y < 0.8 &&
-            ts[0]!.width === 0.88 &&
-            Math.abs(ts[1]!.y - 0.8) < 1e-6 &&
-            ts[2]!.y < 0.8
-          )
+          const ts = (await readProject(userData)).templates
+          const serialized = ts.map((t) => JSON.stringify({ masks: t.masks, textMask: t.textMask }))
+          const firstMask = ts[0].masks[0] as { x: number; y: number }
+          return {
+            allSame: serialized[0] === serialized[1] && serialized[1] === serialized[2],
+            maskMoved: firstMask.x > 0.04,
+            maskHeight: (ts[0].masks[0] as { height: number }).height,
+            textUp: (ts[0].textMask?.y ?? 1) < 0.8,
+            textWidth: ts[0].textMask?.width
+          }
         },
         { timeout: 10_000 }
       )
-      .toBe(true)
+      .toEqual({ allSame: true, maskMoved: true, maskHeight: 0.5, textUp: true, textWidth: 0.88 })
+    const appliedMasks = (await readProject(userData)).templates[0].masks
     const savedTextMasks = (await readProject(userData)).templates.map((t) => t.textMask)
 
     // 重新打开模板 1 编辑器确认配置保留（含文字蒙版），然后取消
@@ -223,7 +248,7 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await reopen.getByRole('button', { name: '取消' }).click()
     await expect(reopen).toBeHidden()
 
-    // 模板库复用：移除模板 3 后重新上传同一文件 → 自动带出蒙版与文字蒙版，不自动打开编辑器
+    // 模板库复用：移除模板 3 后重新上传同一文件 → 自动带出应用后的蒙版与文字蒙版，不自动打开编辑器
     await page.getByTestId('template-slot-3').getByRole('button', { name: '移除' }).click()
     const removeConfirm = page.getByRole('dialog')
     await removeConfirm.getByRole('button', { name: '移除模板' }).click()
@@ -234,8 +259,14 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await expect(page.getByTestId('template-slot-3').getByText('蒙版已配置')).toBeVisible()
     await expect(page.getByRole('dialog')).toBeHidden()
     await expect
-      .poll(async () => (await readProject(userData)).templates[2].textMask, { timeout: 10_000 })
-      .toEqual(savedTextMasks[2])
+      .poll(
+        async () => {
+          const t = (await readProject(userData)).templates[2]
+          return { masks: t.masks, textMask: t.textMask }
+        },
+        { timeout: 10_000 }
+      )
+      .toEqual({ masks: appliedMasks, textMask: savedTextMasks[0] })
 
     /* 5. 第 1 步「生成提示词」：生成完成后自动跳到第 2 步；返回第 1 步修改其中一份 */
     await expect(page.getByTestId('step-nav-1')).toHaveAttribute('aria-current', 'step')
@@ -245,13 +276,33 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     })
     await page.getByTestId('step-nav-1').click()
     await expect(page.getByTestId('prompt-card-3')).toBeVisible()
-    // 推荐语与提示词一并生成：两行、每行 8–12 字；可在第 1 步直接编辑
-    const promptTagline = page.getByTestId('tagline-input')
-    await expect(promptTagline).toHaveValue(MOCK_TAGLINE)
-    await expect(page.getByTestId('tagline-status')).toHaveAttribute('data-valid', 'true')
-    await expect(page.getByTestId('tagline-counts')).toContainText(
+    // 3 份提示词各带 1 条两行推荐语（每行 8–12 字），可在第 1 步逐条编辑
+    for (const i of [1, 2, 3]) {
+      await expect(page.getByTestId(`prompt-tagline-${i}-input`)).toHaveValue(MOCK_TAGLINES[i - 1])
+      await expect(page.getByTestId(`prompt-tagline-${i}-status`)).toHaveAttribute(
+        'data-valid',
+        'true'
+      )
+    }
+    await expect(page.getByTestId('prompt-tagline-1-counts')).toContainText(
       '第 1 行 8 字 · 第 2 行 9 字 · 共 17 字'
     )
+    await expect(page.getByTestId('prompt-tagline-2-counts')).toContainText(
+      '第 1 行 9 字 · 第 2 行 9 字 · 共 18 字'
+    )
+    // 修改推荐语 1：先填单行提示不合规，再改成合规的两行并写入项目（只影响第 1 份）
+    const tagline1 = page.getByTestId('prompt-tagline-1-input')
+    await tagline1.fill('只有一行推荐语呀呀')
+    await expect(page.getByTestId('prompt-tagline-1-status')).toHaveAttribute('data-valid', 'false')
+    await expect(page.getByTestId('prompt-tagline-1-status')).toContainText('需分两行')
+    const EDITED_TAGLINE = '客厅实拍真的太好看了\n这款沙发坐着太舒服'
+    await tagline1.fill(EDITED_TAGLINE)
+    await expect(page.getByTestId('prompt-tagline-1-status')).toHaveAttribute('data-valid', 'true')
+    await expect
+      .poll(async () => (await readProject(userData)).prompts.map((p) => p.tagline), {
+        timeout: 10_000
+      })
+      .toEqual([EDITED_TAGLINE, MOCK_TAGLINES[1], MOCK_TAGLINES[2]])
     const prompt1 = page.getByLabel('提示词 1 内容', { exact: true })
     await expect(prompt1).toHaveValue(/A1/)
     await prompt1.fill('修改后的提示词 A1：买家秀四宫格，原木客厅，年轻女性')
@@ -326,25 +377,20 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await page.getByTestId('zoom-in-button').click()
     await expect(page.getByTestId('zoom-value')).toHaveText('×1.50')
 
-    // 第 3 步除了拖动图片，也可以直接编辑推荐语：实时校验两行 8–12 字，并立即刷新合成预览
-    const compositorTagline = page.getByTestId('tagline-editor').getByTestId('tagline-input')
-    await expect(compositorTagline).toHaveValue(MOCK_TAGLINE)
-    await expect(page.getByTestId('tagline-status')).toHaveAttribute('data-valid', 'true')
-    const canvasBeforeTagline = await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL())
-    await compositorTagline.fill('只有一行推荐语呀呀')
-    await expect(page.getByTestId('tagline-status')).toHaveAttribute('data-valid', 'false')
-    await expect(page.getByTestId('tagline-status')).toContainText('需分两行')
-    const EDITED_TAGLINE = '客厅实拍真的太好看了\n这款沙发坐着太舒服'
-    await compositorTagline.fill(EDITED_TAGLINE)
-    await expect(page.getByTestId('tagline-status')).toHaveAttribute('data-valid', 'true')
-    await expect
-      .poll(async () => (await readProject(userData)).tagline, { timeout: 10_000 })
-      .toBe(EDITED_TAGLINE)
+    // 第 3 步不再提供推荐语编辑：要修改推荐语需回到第 1 步；每个模板页签只读显示各自提示词的推荐语
+    await expect(page.getByTestId('tagline-editor')).toHaveCount(0)
+    await expect(page.getByTestId('tagline-input')).toHaveCount(0)
+    await expect(page.getByTestId('tagline-status')).toHaveCount(0)
+    const canvasTab1 = await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL())
+    await page.getByTestId('compose-tab-2').click()
+    await expect(page.getByText('正在载入图片…')).toBeHidden({ timeout: 20_000 })
     await expect
       .poll(async () => canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL()), {
         timeout: 10_000
       })
-      .not.toBe(canvasBeforeTagline)
+      .not.toBe(canvasTab1)
+    await page.getByTestId('compose-tab-1').click()
+    await expect(page.getByText('正在载入图片…')).toBeHidden({ timeout: 20_000 })
 
     await expect
       .poll(async () => (await readProject(userData)).groups[0].transforms[0].scale, {
@@ -381,7 +427,11 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
       .toBe(true)
 
     const savedGif = await readProject(userData)
-    expect(savedGif.tagline).toBe(EDITED_TAGLINE)
+    expect(savedGif.prompts.map((p) => p.tagline)).toEqual([
+      EDITED_TAGLINE,
+      MOCK_TAGLINES[1],
+      MOCK_TAGLINES[2]
+    ])
     expect(savedGif.gif.status).toBe('ready')
     expect(savedGif.gif.stale).toBe(false)
     expect(savedGif.gif.width).toBe(480)
@@ -533,11 +583,10 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await page.getByTestId('step-nav-1').click()
     await expect(page.getByLabel('提示词 1 内容', { exact: true })).toHaveValue(/修改后的提示词 A1/)
     await expect(page.getByTestId('prompt-card-3')).toContainText('C3')
-    await expect(page.getByTestId('tagline-input')).toHaveValue(EDITED_TAGLINE)
-    await page.getByTestId('step-nav-3').click()
-    await expect(page.getByTestId('tagline-editor').getByTestId('tagline-input')).toHaveValue(
-      EDITED_TAGLINE
-    )
+    // 重启后 3 条推荐语（含第 1 步修改过的第 1 条）全部恢复
+    await expect(page.getByTestId('prompt-tagline-1-input')).toHaveValue(EDITED_TAGLINE)
+    await expect(page.getByTestId('prompt-tagline-2-input')).toHaveValue(MOCK_TAGLINES[1])
+    await expect(page.getByTestId('prompt-tagline-3-input')).toHaveValue(MOCK_TAGLINES[2])
 
     await page.getByTestId('step-nav-2').click()
     await expect(page.getByTestId('group-1-tile-4')).toBeVisible({ timeout: 20_000 })
@@ -627,9 +676,8 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await expect(page.getByTestId('step-nav-1')).toHaveAttribute('aria-current', 'step')
     await expect(page.getByTestId('product-ref-item')).toHaveCount(0)
     await expect(page.getByTestId('prompt-card-1')).toHaveCount(0)
-    // 推荐语随本轮清空；模板上的文字蒙版保留
-    await expect(page.getByTestId('tagline-input')).toHaveValue('')
-    await expect(page.getByTestId('tagline-status')).toHaveAttribute('data-valid', 'empty')
+    // 推荐语随提示词一并清空；模板上的文字蒙版保留
+    await expect(page.getByTestId('prompt-tagline-1-input')).toHaveCount(0)
     await page.getByTestId('step-nav-2').click()
     await expect(page.getByTestId('group-status-1')).toHaveText(/待生成/)
     await expect(page.getByTestId('group-status-3')).toHaveText(/待生成/)
@@ -648,7 +696,6 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
           return {
             refs: p.productRefs?.length ?? 0,
             prompts: p.prompts.length,
-            tagline: p.tagline ?? '',
             textMasks: p.templates.map((t) => t.textMask),
             gifStatus: p.gif.status,
             hasFile: Boolean(p.gif.file),
@@ -660,7 +707,6 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
       .toEqual({
         refs: 0,
         prompts: 0,
-        tagline: '',
         textMasks: savedTextMasks,
         gifStatus: 'idle',
         hasFile: false,
@@ -692,7 +738,8 @@ test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板�
     await expect(page.getByTestId('step-nav-3')).toHaveAttribute('aria-current', 'step')
     await expect(page.getByTestId('history-panel')).toHaveCount(0)
     const afterSecond = await readProject(userData)
-    expect(afterSecond.tagline).toBe(MOCK_TAGLINE)
+    // 下一个商品重新生成 3 条推荐语（mock 返回的固定 3 条）
+    expect(afterSecond.prompts.map((p) => p.tagline)).toEqual(MOCK_TAGLINES)
     const newEntry = afterSecond.gifHistory![0]
     expect(newEntry.file.path).not.toBe(gifFile)
     expect(newEntry.file.name).not.toBe(gifName)

@@ -21,7 +21,7 @@ function statusText(stats: TaglineStats, hasText: boolean): string {
 }
 
 function countsText(stats: TaglineStats, hasText: boolean): string {
-  if (!hasText) return '尚未填写推荐语（不显示文字蒙版）'
+  if (!hasText) return '尚未填写推荐语（不显示文字）'
   if (stats.lines.length > 2) return `共 ${stats.lines.length} 行 · ${stats.total} 字`
   const first = stats.lineCounts[0] ?? 0
   const second = stats.lineCounts[1] ?? 0
@@ -35,12 +35,14 @@ export type TaglineEditorProps = {
   disabled?: boolean
   placeholder?: string
   ariaLabel?: string
+  /** 测试用 id 前缀：渲染 `${prefix}-input` / `${prefix}-counts` / `${prefix}-status` */
+  testIdPrefix?: string
   className?: string
 }
 
 /**
  * 推荐语编辑框：两行文本框（回车换行）+ 每行字数与合规提示。
- * 第 1 步「提示词」和第 3 步「GIF 合并」共用，输入即写入项目状态并刷新合成预览。
+ * 第 1 步每张提示词卡片各有一个，输入即写入该提示词的 tagline 并影响合成画面。
  */
 export function TaglineEditor({
   id,
@@ -49,6 +51,7 @@ export function TaglineEditor({
   disabled = false,
   placeholder,
   ariaLabel = '推荐语',
+  testIdPrefix = 'tagline',
   className
 }: TaglineEditorProps): React.JSX.Element {
   const stats = useMemo(() => taglineStats(value), [value])
@@ -58,7 +61,7 @@ export function TaglineEditor({
       <textarea
         id={id}
         aria-label={ariaLabel}
-        data-testid="tagline-input"
+        data-testid={`${testIdPrefix}-input`}
         rows={2}
         className="wb-input min-h-[60px] resize-y leading-relaxed"
         disabled={disabled}
@@ -67,7 +70,7 @@ export function TaglineEditor({
         onChange={(e) => onChange(e.target.value)}
       />
       <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px]">
-        <span className="text-[var(--wb-text-faint)]" data-testid="tagline-counts">
+        <span className="text-[var(--wb-text-faint)]" data-testid={`${testIdPrefix}-counts`}>
           {countsText(stats, hasText)}
         </span>
         <span
@@ -78,7 +81,7 @@ export function TaglineEditor({
                 ? 'text-[var(--wb-success)]'
                 : 'text-[var(--wb-warning)]'
           )}
-          data-testid="tagline-status"
+          data-testid={`${testIdPrefix}-status`}
           data-valid={hasText ? String(stats.valid) : 'empty'}
         >
           {statusText(stats, hasText)}

@@ -1,4 +1,4 @@
-import type { PromptGenerationResult } from '@shared/contracts'
+import type { PromptDraftInput } from '@shared/contracts'
 
 export type GeneratePromptsInput = {
   promptSystem: string
@@ -8,7 +8,7 @@ export type GeneratePromptsInput = {
 }
 
 export type TextProvider = {
-  generatePrompts(input: GeneratePromptsInput, signal: AbortSignal): Promise<PromptGenerationResult>
+  generatePrompts(input: GeneratePromptsInput, signal: AbortSignal): Promise<PromptDraftInput[]>
 }
 
 export type GenerateImageInput = {

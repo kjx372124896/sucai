@@ -7,14 +7,17 @@ import { ProviderError } from './types'
 
 const API_KEY = 'sk-text-secret-abcdef123456789'
 
-const validTagline = '原木风客厅实拍图\n这款沙发坐着太舒服'
+const validTaglines = [
+  '原木风客厅实拍图\n这款沙发坐着太舒服',
+  '卧室暖光氛围感拉满\n面料柔软亲肤又耐看',
+  '阳台晒太阳太惬意了\n配色百搭怎么摆都好看'
+]
 
 const validPrompts = {
-  tagline: validTagline,
   prompts: [
-    { scene: '客厅', person: '年轻女性', prompt: '提示词一' },
-    { scene: '卧室', person: '中年男性', prompt: '提示词二' },
-    { scene: '阳台', person: '老人', prompt: '提示词三' }
+    { scene: '客厅', person: '年轻女性', prompt: '提示词一', tagline: validTaglines[0] },
+    { scene: '卧室', person: '中年男性', prompt: '提示词二', tagline: validTaglines[1] },
+    { scene: '阳台', person: '老人', prompt: '提示词三', tagline: validTaglines[2] }
   ]
 }
 
@@ -57,9 +60,9 @@ describe('openai-chat text provider', () => {
   it('posts to /chat/completions with model, response_format and system+user messages', async () => {
     const provider = createOpenAiTextProvider(config(), API_KEY)
     const out = await provider.generatePrompts(input, new AbortController().signal)
-    expect(out.prompts).toHaveLength(3)
-    expect(out.prompts[0].prompt).toBe('提示词一')
-    expect(out.tagline).toBe(validTagline)
+    expect(out).toHaveLength(3)
+    expect(out[0].prompt).toBe('提示词一')
+    expect(out.map((p) => p.tagline)).toEqual(validTaglines)
 
     expect(server.requests).toHaveLength(1)
     const req = server.requests[0]
@@ -114,16 +117,17 @@ describe('openai-chat text provider', () => {
     })
     const provider = createOpenAiTextProvider(config(), API_KEY)
     const out = await provider.generatePrompts(input, new AbortController().signal)
-    expect(out.prompts.map((p) => p.prompt)).toEqual(['提示词一', '提示词二', '提示词三'])
-    expect(out.tagline).toBe(validTagline)
+    expect(out.map((p) => p.prompt)).toEqual(['提示词一', '提示词二', '提示词三'])
+    expect(out[1].tagline).toBe(validTaglines[1])
   })
 
-  it('maps a missing or malformed tagline to invalid_response', async () => {
+  it('maps a missing or malformed per-prompt tagline to invalid_response', async () => {
     for (const tagline of [undefined, '太短了', '第一行八个字呀呀\n第二行八个字呀呀\n第三行']) {
       server.setHandler((_req, res) => {
-        const payload = { prompts: validPrompts.prompts }
-        if (tagline !== undefined) Object.assign(payload, { tagline })
-        sendJson(res, 200, { choices: [{ message: { content: JSON.stringify(payload) } }] })
+        const prompts = JSON.parse(JSON.stringify(validPrompts.prompts))
+        if (tagline === undefined) delete prompts[1].tagline
+        else prompts[1].tagline = tagline
+        sendJson(res, 200, { choices: [{ message: { content: JSON.stringify({ prompts }) } }] })
       })
       const provider = createOpenAiTextProvider(config(), API_KEY)
       const err = await provider

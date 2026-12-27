@@ -6,7 +6,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent
 } from 'react'
-import { Minus, Pencil, Plus, RotateCcw, Type } from 'lucide-react'
+import { Minus, Pencil, Plus, RotateCcw } from 'lucide-react'
 import type { ProjectState, SlotTransform, TemplateMask } from '@shared/contracts'
 import { maskPixelRect } from '@shared/geometry'
 import {
@@ -23,14 +23,11 @@ import { mediaUrl } from '../../lib/media'
 import { cn } from '../../lib/cn'
 import { Button } from '../ui/Button'
 import { computeAspectState } from './GifPanel'
-import { TaglineEditor } from './TaglineEditor'
 
 export type CompositorProps = {
   state: ProjectState
   onTransformChange: (groupIndex: 0 | 1 | 2, slotIndex: 0 | 1 | 2, transform: SlotTransform) => void
   onOpenMaskEditor: (index: 0 | 1 | 2) => void
-  /** 推荐语（两行，\n 分行）：渲染在文字蒙版内，可在画布下方直接编辑 */
-  onTaglineChange: (value: string) => void
 }
 
 type DragState = {
@@ -46,8 +43,7 @@ type DragState = {
 export function Compositor({
   state,
   onTransformChange,
-  onOpenMaskEditor,
-  onTaglineChange
+  onOpenMaskEditor
 }: CompositorProps): React.JSX.Element {
   const [tab, setTab] = useState<0 | 1 | 2>(0)
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null)
@@ -81,7 +77,8 @@ export function Compositor({
     templateSize.width > 0 ? (displayW * templateSize.height) / templateSize.width : 1
   const transformsKey = resolved.ok ? JSON.stringify(resolved.transforms) : ''
   const textMaskKey = resolved.ok ? JSON.stringify(resolved.textMask) : ''
-  const tagline = state.tagline
+  // 每个页签（模板/帧）显示各自提示词的推荐语；推荐语只在第 1 步编辑
+  const tagline = state.prompts[tab]?.tagline ?? ''
 
   const { aspectError } = useMemo(() => computeAspectState(state), [state])
 
@@ -438,34 +435,10 @@ export function Compositor({
             </div>
             <p className="mt-1.5 text-[11px] text-[var(--wb-text-faint)]">
               拖动蒙版内的图片平移（始终不露底），用 − / 滑杆 / + 缩放（cover 的 1×–4×）；拖动时按
-              Esc 可取消本次拖动。
+              Esc
+              可取消本次拖动。推荐语以纯黑文字显示在文字蒙版内（每张模板对应一份推荐语），如需修改请回到第
+              1 步。
             </p>
-
-            {/* 第 3 步除了拖动图片，也可以直接编辑推荐语：修改后画布与导出的 GIF 同步更新 */}
-            <div
-              className="mt-3 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface-2)]/60 p-3"
-              data-testid="tagline-editor"
-            >
-              <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <Type className="h-3.5 w-3.5 text-[var(--wb-primary)]" aria-hidden="true" />
-                <label htmlFor="compositor-tagline" className="text-xs font-semibold">
-                  推荐语
-                </label>
-                <span className="text-[11px] text-[var(--wb-text-muted)]">
-                  两行 · 每行 8–12 字 · 共 16–24 字；直接修改后预览与 GIF 同步更新
-                </span>
-              </div>
-              <TaglineEditor
-                id="compositor-tagline"
-                value={tagline}
-                onChange={onTaglineChange}
-                ariaLabel="推荐语（GIF 合成）"
-              />
-              <p className="mt-1 text-[11px] text-[var(--wb-text-faint)]">
-                推荐语居中显示在文字蒙版区域内（左侧「模板图 →
-                编辑蒙版」可调整文字蒙版的位置与圆角）；留空则不显示文字。
-              </p>
-            </div>
           </>
         )}
       </div>

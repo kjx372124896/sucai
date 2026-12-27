@@ -3,8 +3,8 @@ import { maskPixelRect, slotDrawRect } from '@shared/geometry'
 
 export type Size = { width: number; height: number }
 
-/** 文字蒙版横幅的底色（半透明深色，保证任意模板上都可读） */
-export const TAGLINE_BANNER_FILL = 'rgba(17, 24, 39, 0.62)'
+/** 推荐语文字颜色：纯黑，透明背景（不绘制任何底色） */
+export const TAGLINE_TEXT_COLOR = '#000000'
 const TAGLINE_FONT_FAMILY =
   '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif'
 const TAGLINE_LINE_HEIGHT_RATIO = 1.22
@@ -20,9 +20,9 @@ export type CompositeDrawInput = {
   masks: TemplateMask[]
   slotImages: Array<CanvasImageSource | null | undefined>
   slotTransforms: SlotTransform[]
-  /** 文字蒙版区域：推荐语渲染在这块圆角横幅内（缺省时不绘制文字） */
+  /** 文字蒙版区域：推荐语渲染在这块区域内（缺省时不绘制文字） */
   textMask?: TemplateMask
-  /** 推荐语（两行，\n 分行）；为空时不绘制横幅 */
+  /** 推荐语（两行，\n 分行）；为空时不绘制文字 */
   tagline?: string
   /** 预览时叠加蒙版虚线与槽位编号（导出时关闭） */
   showGuides?: boolean
@@ -102,8 +102,8 @@ export type TaglineLayout = {
 }
 
 /**
- * 计算推荐语在文字蒙版内的排版：横幅矩形随输出尺寸缩放，字号按「最宽一行不超宽、所有行不超高」
- * 自动收缩（不测量字体度量，按字符宽度估算，预览与导出一致）。空行或无有效区域时返回 null。
+ * 计算推荐语在文字蒙版内的排版：字号按「最宽一行不超宽、所有行不超高」自动收缩
+ * （不测量字体度量，按字符宽度估算，预览与导出一致）。空行或无有效区域时返回 null。
  */
 export function layoutTagline(
   mask: TemplateMask,
@@ -145,15 +145,11 @@ export function layoutTagline(
   }
 }
 
-function drawTaglineBanner(ctx: Ctx2D, layout: TaglineLayout): void {
+/** 在文字蒙版内居中绘制纯黑推荐语文字：透明背景、无底色、无描边。 */
+function drawTaglineText(ctx: Ctx2D, layout: TaglineLayout): void {
   ctx.save()
-  ctx.beginPath()
-  roundRectPath(ctx, layout.x, layout.y, layout.w, layout.h, layout.r)
-  ctx.fillStyle = TAGLINE_BANNER_FILL
-  ctx.fill()
-  ctx.clip()
   ctx.font = `700 ${layout.fontSize}px ${TAGLINE_FONT_FAMILY}`
-  ctx.fillStyle = '#ffffff'
+  ctx.fillStyle = TAGLINE_TEXT_COLOR
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   for (let i = 0; i < layout.lines.length; i++) {
@@ -211,7 +207,7 @@ export function drawComposite(ctx: Ctx2D, input: CompositeDrawInput): void {
   const taglineLines = splitTaglineLines(input.tagline ?? '')
   if (input.textMask && taglineLines.length > 0) {
     const layout = layoutTagline(input.textMask, taglineLines, outW, outH)
-    if (layout) drawTaglineBanner(ctx, layout)
+    if (layout) drawTaglineText(ctx, layout)
   }
 
   if (input.showGuides) {

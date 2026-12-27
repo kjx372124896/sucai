@@ -117,23 +117,31 @@ export type MockProvider = {
   close(): Promise<void>
 }
 
-export const MOCK_TAGLINE = '原木风客厅实拍图\n这款沙发坐着太舒服'
+/** 3 份提示词各自的推荐语（两行、每行 8–12 字、共 16–24 字，互不相同） */
+export const MOCK_TAGLINES = [
+  '原木风客厅实拍图\n这款沙发坐着太舒服',
+  '卧室暖光氛围感拉满\n面料柔软亲肤又耐看',
+  '阳台晒太阳太惬意了\n配色百搭怎么摆都好看'
+]
 
 export const MOCK_PROMPTS = [
   {
     scene: '明亮客厅',
     person: '25 岁女性',
-    prompt: '买家秀四宫格 A1：原木风客厅中的年轻女性，展示商品正面与侧面，真实手机拍摄'
+    prompt: '买家秀四宫格 A1：原木风客厅中的年轻女性，展示商品正面与侧面，真实手机拍摄',
+    tagline: MOCK_TAGLINES[0]
   },
   {
     scene: '温馨卧室',
     person: '35 岁男性',
-    prompt: '买家秀四宫格 B2：米色卧室中的中年男性，四种姿势展示商品，自然光'
+    prompt: '买家秀四宫格 B2：米色卧室中的中年男性，四种姿势展示商品，自然光',
+    tagline: MOCK_TAGLINES[1]
   },
   {
     scene: '阳光阳台',
     person: '60 岁女性',
-    prompt: '买家秀四宫格 C3：绿植阳台上的银发女性，展示商品细节与使用场景'
+    prompt: '买家秀四宫格 C3：绿植阳台上的银发女性，展示商品细节与使用场景',
+    tagline: MOCK_TAGLINES[2]
   }
 ]
 
@@ -212,13 +220,7 @@ export async function startMockProvider(): Promise<MockProvider> {
           return
         }
         sendJson(res, 200, {
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({ tagline: MOCK_TAGLINE, prompts: MOCK_PROMPTS })
-              }
-            }
-          ]
+          choices: [{ message: { content: JSON.stringify({ prompts: MOCK_PROMPTS }) } }]
         })
         return
       }

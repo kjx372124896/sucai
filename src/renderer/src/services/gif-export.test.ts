@@ -208,7 +208,19 @@ describe('buildGifFramesFromState', () => {
       [1500, 750]
     ])
     state.gif = { ...state.gif, outputLongEdge: 1440 }
-    state.tagline = '原木风客厅实拍图\n这款沙发坐着太舒服'
+    const taglines = [
+      '原木风客厅实拍图\n这款沙发坐着太舒服',
+      '卧室暖光氛围感拉满\n面料柔软亲肤又耐看',
+      '阳台晒太阳太惬意了\n配色百搭怎么摆都好看'
+    ]
+    state.prompts = taglines.map((tagline, i) => ({
+      id: `pr${i}`,
+      index: i as 0 | 1 | 2,
+      scene: 's',
+      person: 'p',
+      text: `提示词${i + 1}`,
+      tagline
+    }))
     const customTextMask = { x: 0.1, y: 0.05, width: 0.8, height: 0.18, radius: 0.3 }
     state.templates[1] = { ...state.templates[1], textMask: customTextMask }
     const loaded: Array<{ url: string; closed: boolean }> = []
@@ -261,8 +273,9 @@ describe('buildGifFramesFromState', () => {
       expect(r.slotCount).toBe(3)
       expect(r.output).toEqual({ width: 1440, height: 720 })
       expect(r.masks).toBe(3)
-      expect(r.tagline).toBe('原木风客厅实拍图\n这款沙发坐着太舒服')
     }
+    // 每帧渲染各自提示词对应的推荐语（3 条互不相同）
+    expect(rendered.map((r) => r.tagline)).toEqual(taglines)
     // 每帧使用各自模板的文字蒙版；未保存过文字蒙版的模板使用默认位置
     expect(rendered[1].textMask).toEqual(customTextMask)
     expect(rendered[0].textMask).toEqual(createDefaultTextMask())

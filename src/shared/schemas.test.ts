@@ -109,44 +109,50 @@ describe('zodSchemas.validMasks', () => {
 })
 
 describe('promptJsonSchema', () => {
-  it('describes a two-line tagline plus exactly 3 prompts with scene/person/prompt', () => {
-    expect(promptJsonSchema.required).toEqual(['tagline', 'prompts'])
-    expect(promptJsonSchema.properties.tagline.type).toBe('string')
-    expect(promptJsonSchema.properties.tagline.description).toMatch(/两行/)
-    expect(promptJsonSchema.properties.tagline.description).toMatch(/8–12/)
+  it('describes exactly 3 prompts, each with scene/person/prompt and its own two-line tagline', () => {
+    expect(promptJsonSchema.required).toEqual(['prompts'])
     expect(promptJsonSchema.properties.prompts.minItems).toBe(3)
     expect(promptJsonSchema.properties.prompts.maxItems).toBe(3)
-    expect(promptJsonSchema.properties.prompts.items.required).toEqual([
-      'scene',
-      'person',
-      'prompt'
-    ])
+    const item = promptJsonSchema.properties.prompts.items
+    expect(item.required).toEqual(['scene', 'person', 'prompt', 'tagline'])
+    expect(item.properties.tagline.type).toBe('string')
+    expect(item.properties.tagline.description).toMatch(/两行/)
+    expect(item.properties.tagline.description).toMatch(/8–12/)
+    expect(item.properties.tagline.description).toMatch(/16–24/)
   })
 })
 
 describe('prompt instructions', () => {
-  it('asks the text model for a 16-24 char tagline in two lines of 8-12 chars', () => {
+  it('asks the text model for 3 distinct taglines, each 16-24 chars in two lines of 8-12 chars', () => {
     expect(PROMPT_SYSTEM_INSTRUCTION).toContain('tagline')
     expect(PROMPT_SYSTEM_INSTRUCTION).toContain('推荐语')
+    expect(PROMPT_SYSTEM_INSTRUCTION).toMatch(/3 条/)
     expect(PROMPT_SYSTEM_INSTRUCTION).toMatch(/两行/)
     expect(PROMPT_SYSTEM_INSTRUCTION).toMatch(/8–12/)
     expect(PROMPT_SYSTEM_INSTRUCTION).toMatch(/16–24/)
+    expect(PROMPT_SYSTEM_INSTRUCTION).toContain('互不相同')
     const example = PROMPT_SYSTEM_INSTRUCTION.slice(
-      PROMPT_SYSTEM_INSTRUCTION.lastIndexOf('{"tagline"')
+      PROMPT_SYSTEM_INSTRUCTION.lastIndexOf('{"prompts"')
     )
-    const parsed = JSON.parse(example.trim()) as { tagline: string; prompts: unknown[] }
-    const lines = parsed.tagline.split('\n')
-    expect(lines).toHaveLength(2)
-    for (const line of lines) {
-      expect(Array.from(line).length).toBeGreaterThanOrEqual(8)
-      expect(Array.from(line).length).toBeLessThanOrEqual(12)
+    const parsed = JSON.parse(example.trim()) as {
+      prompts: Array<{ scene: string; person: string; prompt: string; tagline: string }>
     }
     expect(parsed.prompts).toHaveLength(3)
+    for (const p of parsed.prompts) {
+      const lines = p.tagline.split('\n')
+      expect(lines).toHaveLength(2)
+      for (const line of lines) {
+        expect(Array.from(line).length).toBeGreaterThanOrEqual(8)
+        expect(Array.from(line).length).toBeLessThanOrEqual(12)
+      }
+    }
+    expect(new Set(parsed.prompts.map((p) => p.tagline)).size).toBe(3)
   })
 
-  it('mentions the tagline in the user message', () => {
+  it('mentions the 3 taglines in the user message', () => {
     const text = buildPromptUserText({ imageCount: 1, imageNames: ['a.png'] })
     expect(text).toContain('推荐语')
+    expect(text).toMatch(/3 条/)
     expect(text).toMatch(/8–12/)
     expect(text).toMatch(/16–24/)
   })

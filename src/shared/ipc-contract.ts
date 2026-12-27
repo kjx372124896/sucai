@@ -3,7 +3,7 @@ import { isValidMask } from './contracts'
 import type {
   MediaAsset,
   ProjectState,
-  PromptGenerationResult,
+  PromptDraftInput,
   ProviderSaveInput,
   PublicProviderConfig,
   TemplateMask
@@ -103,7 +103,7 @@ export type GeneratePromptsRequest = {
   extraInstruction?: string
 }
 
-export type GeneratePromptsResult = PromptGenerationResult
+export type GeneratePromptsResult = PromptDraftInput[]
 
 export type GenerateImageRequest = {
   projectId: string

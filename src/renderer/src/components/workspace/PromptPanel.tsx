@@ -23,10 +23,8 @@ export type PromptPanelProps = {
   onCancelPrompts: () => void
   onPromptChange: (
     index: number,
-    patch: Partial<Pick<PromptDraft, 'scene' | 'person' | 'text'>>
+    patch: Partial<Pick<PromptDraft, 'scene' | 'person' | 'text' | 'tagline'>>
   ) => void
-  /** 直接编辑推荐语（两行，\n 分行） */
-  onTaglineChange: (value: string) => void
 }
 
 export function PromptPanel({
@@ -37,8 +35,7 @@ export function PromptPanel({
   onExtraInstructionChange,
   onGeneratePrompts,
   onCancelPrompts,
-  onPromptChange,
-  onTaglineChange
+  onPromptChange
 }: PromptPanelProps): React.JSX.Element {
   const settings = useSettingsStore((s) => s.settings)
   const textProviders = useMemo(
@@ -68,7 +65,7 @@ export function PromptPanel({
       <SectionHeading
         step="1"
         title="提示词"
-        description="用文本模型一次生成 3 份场景与人物互不相同的四宫格买家秀提示词，同时生成 1 条两行推荐语，均可直接编辑。"
+        description="用文本模型一次生成 3 份场景与人物互不相同的四宫格买家秀提示词，每份各带 1 条两行推荐语，均可直接编辑。"
         actions={
           generating ? (
             <Button
@@ -166,35 +163,16 @@ export function PromptPanel({
               className="h-3.5 w-3.5 animate-pulse text-[var(--wb-primary)]"
               aria-hidden="true"
             />
-            正在生成 3 份提示词与推荐语，通常需要十几秒…
+            正在生成 3 份提示词与 3 条推荐语，通常需要十几秒…
           </p>
         )}
-      </div>
-
-      <div className="wb-card mt-3 p-3.5" data-testid="tagline-card">
-        <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--wb-primary-soft)] text-[var(--wb-primary)]">
-            <Type className="h-3 w-3" aria-hidden="true" />
-          </span>
-          <label htmlFor="prompt-tagline" className="text-sm font-medium">
-            推荐语
-          </label>
-          <span className="ml-auto text-[11px] text-[var(--wb-text-faint)]">
-            生成提示词时一并生成 · 两行 · 每行 8–12 字 · 共 16–24 字；会显示在 GIF 的文字蒙版区域
-          </span>
-        </div>
-        <TaglineEditor
-          id="prompt-tagline"
-          value={state.tagline}
-          onChange={onTaglineChange}
-          disabled={disabled || generating}
-        />
       </div>
 
       <div className="mt-3 flex flex-col gap-3">
         {state.prompts.length === 0 ? (
           <p className="rounded-lg border border-dashed border-[var(--wb-border-strong)] px-4 py-4 text-center text-xs text-[var(--wb-text-muted)]">
-            还没有提示词。点击「一键生成提示词」，将在这里出现 3 份可编辑的提示词。
+            还没有提示词。点击「一键生成提示词」，将在这里出现 3 份可编辑的提示词，每份各带 1
+            条两行推荐语。
           </p>
         ) : (
           state.prompts.map((p, i) => {
@@ -245,6 +223,28 @@ export function PromptPanel({
                   <span className={over ? 'text-[var(--wb-danger)]' : undefined}>
                     {p.text.length} / {MAX_PROMPT_LENGTH}
                   </span>
+                </div>
+
+                {/* 每份提示词各带 1 条推荐语：渲染在对应模板（帧）的文字蒙版区域内 */}
+                <div className="mt-2.5 border-t border-[var(--wb-border)] pt-2.5">
+                  <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <Type className="h-3.5 w-3.5 text-[var(--wb-primary)]" aria-hidden="true" />
+                    <label htmlFor={`prompt-tagline-${i}`} className="text-xs font-medium">
+                      推荐语 {i + 1}
+                    </label>
+                    <span className="text-[11px] text-[var(--wb-text-faint)]">
+                      显示在模板 {i + 1}（第 {i + 1} 帧）的文字蒙版区域 · 两行 · 每行 8–12 字 · 共
+                      16–24 字
+                    </span>
+                  </div>
+                  <TaglineEditor
+                    id={`prompt-tagline-${i}`}
+                    testIdPrefix={`prompt-tagline-${i + 1}`}
+                    ariaLabel={`提示词 ${i + 1} 推荐语`}
+                    value={p.tagline}
+                    onChange={(v) => onPromptChange(i, { tagline: v })}
+                    disabled={generating}
+                  />
                 </div>
               </article>
             )

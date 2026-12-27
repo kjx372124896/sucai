@@ -40,7 +40,10 @@ function fakeCtx() {
         (...args: unknown[]) => {
           calls.push({ op: String(prop), args })
         },
-      set: () => true
+      set: (_target, prop: string, value: unknown) => {
+        calls.push({ op: `set:${String(prop)}`, args: [value] })
+        return true
+      }
     }
   ) as unknown as CanvasRenderingContext2D
   return { ctx, calls }
@@ -300,7 +303,7 @@ describe('drawComposite', () => {
     const textMask = { x: 0.06, y: 0.8, width: 0.88, height: 0.16, radius: 0.25 }
     const tagline = '原木风客厅实拍图\n这款沙发坐着太舒服'
 
-    it('draws the tagline banner inside the text mask region on top of the slots', () => {
+    it('draws the tagline as pure black text on a transparent background inside the text mask', () => {
       const { ctx, calls } = fakeCtx()
       drawComposite(ctx, {
         templateImage,
@@ -315,14 +318,22 @@ describe('drawComposite', () => {
 
       const layout = layoutTagline(textMask, ['原木风客厅实拍图', '这款沙发坐着太舒服'], 1000, 1000)
       expect(layout).not.toBeNull()
-      // 第 4 个圆角矩形即文字蒙版横幅：(60, 800) 880×160，圆角 0.25×160=40
+      // 文字蒙版不再绘制底色横幅：圆角矩形只有 3 个图片蒙版，也没有填充或额外裁剪
       const roundRects = calls.filter((c) => c.op === 'roundRect').map((c) => c.args)
-      expect(roundRects).toHaveLength(4)
-      expectNumbersClose(roundRects[3], [60, 800, 880, 160, 40])
+      expect(roundRects).toHaveLength(3)
+      expect(calls.filter((c) => c.op === 'fill')).toHaveLength(0)
+      expect(calls.filter((c) => c.op === 'clip')).toHaveLength(3)
 
-      // 横幅填充 + 裁剪区域后按两行居中绘制白字
-      expect(calls.filter((c) => c.op === 'fill')).toHaveLength(1)
-      expect(calls.filter((c) => c.op === 'clip')).toHaveLength(4)
+      // 纯黑文字 + 粗体字号，按两行居中绘制（字号 49px、行高约 59.78px）
+      const fillStyles = calls.filter((c) => c.op === 'set:fillStyle').map((c) => c.args[0])
+      expect(fillStyles.at(-1)).toBe('#000000')
+      const fonts = calls.filter((c) => c.op === 'set:font').map((c) => c.args[0])
+      expect(fonts.at(-1)).toBe(
+        `700 ${layout!.fontSize}px "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif`
+      )
+      const align = calls.filter((c) => c.op === 'set:textAlign').map((c) => c.args[0])
+      expect(align.at(-1)).toBe('center')
+
       const texts = calls.filter((c) => c.op === 'fillText').map((c) => c.args)
       expect(texts.map((t) => t[0])).toEqual(['原木风客厅实拍图', '这款沙发坐着太舒服'])
       expect(texts[0][1]).toBeCloseTo(500, 5)
@@ -333,7 +344,7 @@ describe('drawComposite', () => {
       expect(midY).toBeCloseTo(880, 5)
     })
 
-    it('scales every tagline rect with the output size', () => {
+    it('scales the tagline text position and font size with the output size', () => {
       const { ctx, calls } = fakeCtx()
       drawComposite(ctx, {
         templateImage,
@@ -345,11 +356,19 @@ describe('drawComposite', () => {
         textMask,
         tagline
       })
-      const roundRects = calls.filter((c) => c.op === 'roundRect').map((c) => c.args)
-      expectNumbersClose(roundRects[3], [30, 400, 440, 80, 20])
+      const texts = calls.filter((c) => c.op === 'fillText').map((c) => c.args)
+      expect(texts).toHaveLength(2)
+      expect(texts[0][1]).toBeCloseTo(250, 5)
+      const midY = ((texts[0][2] as number) + (texts[1][2] as number)) / 2
+      expect(midY).toBeCloseTo(440, 5)
+      const big = layoutTagline(textMask, ['原木风客厅实拍图', '这款沙发坐着太舒服'], 1000, 1000)!
+      const small = layoutTagline(textMask, ['原木风客厅实拍图', '这款沙发坐着太舒服'], 500, 500)!
+      expect(small.fontSize).toBeLessThan(big.fontSize)
+      const fonts = calls.filter((c) => c.op === 'set:font').map((c) => c.args[0])
+      expect(String(fonts.at(-1))).toContain(`${small.fontSize}px`)
     })
 
-    it('draws no banner when the tagline is empty or the text mask is missing', () => {
+    it('draws no text when the tagline is empty or the text mask is missing', () => {
       for (const extra of [{ textMask, tagline: '' }, { tagline }, { textMask }]) {
         const { ctx, calls } = fakeCtx()
         drawComposite(ctx, {
@@ -362,7 +381,6 @@ describe('drawComposite', () => {
           ...extra
         })
         expect(calls.filter((c) => c.op === 'roundRect')).toHaveLength(3)
-        expect(calls.filter((c) => c.op === 'fill')).toHaveLength(0)
         expect(calls.filter((c) => c.op === 'fillText')).toHaveLength(0)
       }
     })

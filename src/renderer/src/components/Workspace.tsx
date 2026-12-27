@@ -95,6 +95,74 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
     []
   )
 
+  /**
+   * 「应用到其他模板」：把当前模板编辑器里的 3 个图片蒙版与文字蒙版保存到当前模板，
+   * 并复制到同一项目里其他已上传图片的模板（立即落盘，再逐个尽力同步模板库）。
+   */
+  const handleApplyMasksToOthers = useCallback(
+    async (index: 0 | 1 | 2, masks: TemplateMask[], textMask: TemplateMask): Promise<void> => {
+      const state = getProjectStore().getState()
+      const current = state.currentProject
+      if (!current) return
+      const targets = current.templates
+        .filter((t, i) => i === index || (i !== index && Boolean(t.media)))
+        .map((t) => t.index)
+      const cloned = masks.map((m) => ({ ...m }))
+      const clonedTextMask = { ...textMask }
+
+      state.updateState(
+        (p) => {
+          const templates = [...p.templates] as ProjectState['templates']
+          for (const target of targets) {
+            templates[target] = {
+              ...p.templates[target],
+              masks: cloned.map((m) => ({ ...m })),
+              masksConfigured: true,
+              textMask: { ...clonedTextMask }
+            }
+          }
+          return invalidateGif({ ...p, templates })
+        },
+        { immediate: true }
+      )
+
+      let libraryError: string | undefined
+      for (const target of targets) {
+        const slot = current.templates[target]
+        if (!slot.media) continue
+        try {
+          const entry = await getBridge().templates.upsert({
+            projectId: current.id,
+            assetPath: slot.media.path,
+            masks: cloned.map((m) => ({ ...m })),
+            textMask: { ...clonedTextMask }
+          })
+          getProjectStore()
+            .getState()
+            .updateState((p) => {
+              if (p.id !== current.id) return p
+              const templates = [...p.templates] as ProjectState['templates']
+              templates[target] = { ...p.templates[target], libraryEntryId: entry.id }
+              return { ...p, templates }
+            })
+        } catch (err) {
+          libraryError ??= ipcErrorMessage(err)
+        }
+      }
+      const labels = targets.map((t) => t + 1).join('、')
+      if (libraryError) {
+        toast(
+          'warning',
+          `蒙版已应用到模板 ${labels} 并保存到项目，但同步模板库失败：${libraryError}`
+        )
+      } else {
+        toast('success', `蒙版已应用到模板 ${labels}，并同步到本机模板库`)
+      }
+      setMaskEditorIndex(null)
+    },
+    []
+  )
+
   // 打开模板时进入首个未完成的步骤；每次状态变化后判断是否完成了一步并自动前进
   useEffect(() => {
     if (!project) return
@@ -136,7 +204,7 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
 
   const handlePromptChange = (
     index: number,
-    patch: Partial<Pick<PromptDraft, 'scene' | 'person' | 'text'>>
+    patch: Partial<Pick<PromptDraft, 'scene' | 'person' | 'text' | 'tagline'>>
   ): void => controller.updatePrompt(index, patch)
 
   const handleToggleTile = (groupIndex: 0 | 1 | 2, tileIndex: number): void => {
@@ -216,7 +284,6 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
                 onGeneratePrompts={() => void controller.generatePrompts()}
                 onCancelPrompts={() => void controller.cancelPrompts()}
                 onPromptChange={handlePromptChange}
-                onTaglineChange={(value) => controller.updateTagline(value)}
               />
             )}
 
@@ -243,7 +310,6 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
                 gifProgress={gifProgress}
                 roundBusy={roundBusy}
                 onTransformChange={(g, s, t) => controller.updateSlotTransform(g, s, t)}
-                onTaglineChange={(value) => controller.updateTagline(value)}
                 onSetFrameDuration={(ms) => controller.setGifFrameDuration(ms)}
                 onEncode={() => void controller.encodeGif()}
                 onCancel={() => void controller.cancelGif()}
@@ -267,8 +333,14 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
           key={`${maskEditorIndex}-${editingTemplate.media.id}`}
           projectId={project.id}
           template={editingTemplate}
-          tagline={project.tagline}
+          tagline={project.prompts[maskEditorIndex]?.tagline ?? ''}
+          otherTemplateIndexes={project.templates
+            .filter((t, i) => i !== maskEditorIndex && Boolean(t.media))
+            .map((t) => t.index)}
           onSave={(masks, textMask) => handleSaveMasks(maskEditorIndex, masks, textMask)}
+          onApplyToOthers={(masks, textMask) =>
+            handleApplyMasksToOthers(maskEditorIndex, masks, textMask)
+          }
           onCancel={() => setMaskEditorIndex(null)}
         />
       )}

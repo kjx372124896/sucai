@@ -84,12 +84,11 @@ export type PromptDraft = {
   scene: string
   person: string
   text: string
+  /** 本份提示词对应的推荐语：两行文本（\n 分行），渲染在模板 i 的文字蒙版区域内 */
+  tagline: string
 }
 
-export type PromptDraftInput = { scene: string; person: string; prompt: string }
-
-/** 文本模型一次调用的完整产出：1 条两行推荐语 + 3 份提示词。 */
-export type PromptGenerationResult = { tagline: string; prompts: PromptDraftInput[] }
+export type PromptDraftInput = { scene: string; person: string; prompt: string; tagline: string }
 
 export type GifState = {
   status: 'idle' | 'encoding' | 'ready' | 'failed'
@@ -135,8 +134,6 @@ export type ProjectState = {
   templates: [TemplateSlot, TemplateSlot, TemplateSlot]
   prompts: PromptDraft[]
   promptRun: PromptRunState
-  /** 推荐语：两行文本（\n 分行），生成提示词时一并生成，可在第 1/3 步直接编辑；清空本轮时清空 */
-  tagline: string
   groups: [BuyerShowGroup, BuyerShowGroup, BuyerShowGroup]
   gif: GifState
   /** 已保存到模板下的商品 GIF 历史，最新在前；清空本轮后仍保留 */
@@ -290,7 +287,6 @@ export function createDefaultProjectState(
     ],
     prompts: [],
     promptRun: { status: 'idle' },
-    tagline: '',
     groups: [
       { index: 0, status: 'idle', selected: [], transforms: defaultSlotTransforms() },
       { index: 1, status: 'idle', selected: [], transforms: defaultSlotTransforms() },
@@ -438,7 +434,8 @@ function normalizePrompt(raw: unknown, index: 0 | 1 | 2): PromptDraft | null {
     index,
     scene: typeof raw.scene === 'string' ? raw.scene : '',
     person: typeof raw.person === 'string' ? raw.person : '',
-    text: raw.text
+    text: raw.text,
+    tagline: typeof raw.tagline === 'string' ? raw.tagline.slice(0, 200) : ''
   }
 }
 
@@ -543,7 +540,6 @@ export function normalizeProjectState(raw: unknown): ProjectState {
     templates: templates as [TemplateSlot, TemplateSlot, TemplateSlot],
     prompts,
     promptRun,
-    tagline: typeof r.tagline === 'string' ? r.tagline.slice(0, 200) : '',
     groups: groups as [BuyerShowGroup, BuyerShowGroup, BuyerShowGroup],
     gif: normalizeGif(r.gif),
     gifHistory: normalizeGifHistory(r.gifHistory),
@@ -631,14 +627,14 @@ const promptItemSchema = z.object({
         .string()
         .min(1, 'prompt 不能为空')
         .max(PROMPT_MAX_LENGTH, `prompt 不能超过 ${PROMPT_MAX_LENGTH} 字符`)
-    )
-})
-
-const promptResponseSchema = z.object({
+    ),
   tagline: z
     .string()
     .nullish()
-    .transform((v) => (v ?? '').trim()),
+    .transform((v) => (v ?? '').trim())
+})
+
+const promptResponseSchema = z.object({
   prompts: z.array(promptItemSchema).length(3, '必须恰好返回 3 份提示词')
 })
 
@@ -649,10 +645,11 @@ function stripCodeFence(text: string): string {
 }
 
 /**
- * 解析文本模型返回的 JSON：`{ tagline, prompts }`。
- * 推荐语需能规范化为两行、每行 8–12 个字（共 16–24 个字）；失败抛出「提示词生成结果格式无效：…」。
+ * 解析文本模型返回的 JSON：`{ prompts: [{ scene, person, prompt, tagline }] }`。
+ * 每份提示词各带一条推荐语，需能规范化为两行、每行 8–12 个字（共 16–24 个字）；
+ * 失败抛出「提示词生成结果格式无效：…」。
  */
-export function parsePromptResponse(raw: string): PromptGenerationResult {
+export function parsePromptResponse(raw: string): PromptDraftInput[] {
   const trimmed = raw.trim()
   if (!trimmed) throw new Error('提示词生成结果格式无效：模型返回内容为空')
   const body = stripCodeFence(trimmed)
@@ -673,18 +670,13 @@ export function parsePromptResponse(raw: string): PromptGenerationResult {
       .join('；')
     throw new Error(`提示词生成结果格式无效：${detail || '结构不符合要求'}`)
   }
-  const tagline = normalizeTagline(parsed.data.tagline)
-  if (!tagline) {
-    throw new Error(`提示词生成结果格式无效：tagline: ${TAGLINE_FORMAT_ERROR}`)
-  }
-  return {
-    tagline,
-    prompts: parsed.data.prompts.map((p) => ({
-      scene: p.scene,
-      person: p.person,
-      prompt: p.prompt
-    }))
-  }
+  return parsed.data.prompts.map((p, i) => {
+    const tagline = normalizeTagline(p.tagline)
+    if (!tagline) {
+      throw new Error(`提示词生成结果格式无效：prompts.${i}.tagline: ${TAGLINE_FORMAT_ERROR}`)
+    }
+    return { scene: p.scene, person: p.person, prompt: p.prompt, tagline }
+  })
 }
 
 /* ------------------------------------------------------------------ */
@@ -856,7 +848,6 @@ export function clearRoundState(
     productRefs: [],
     prompts: [],
     promptRun: { status: 'idle' },
-    tagline: '',
     groups: base.groups,
     gif: {
       status: 'idle',

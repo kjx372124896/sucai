@@ -24,7 +24,8 @@ function withPrompts(s: ProjectState): ProjectState {
     index: i as 0 | 1 | 2,
     scene: '场景',
     person: '人物',
-    text: `提示词 ${i + 1}`
+    text: `提示词 ${i + 1}`,
+    tagline: '第一行八个字呀呀\n第二行八个字呀呀'
   }))
   return s
 }

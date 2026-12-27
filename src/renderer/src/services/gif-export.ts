@@ -179,7 +179,7 @@ export async function buildGifFramesFromState(
         slotImages,
         slotTransforms: group.transforms,
         textMask: state.templates[i].textMask ?? createDefaultTextMask(),
-        tagline: state.tagline
+        tagline: state.prompts[i]?.tagline ?? ''
       })
       frames.push(blob)
     }

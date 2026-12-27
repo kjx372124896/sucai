@@ -94,7 +94,6 @@ describe('constants & default state', () => {
     expect(s.prompts).toEqual([])
     expect(s.promptRun).toEqual({ status: 'idle' })
     expect(s.productRefs).toEqual([])
-    expect(s.tagline).toBe('')
     // 每个模板槽位默认带一块文字蒙版（互不共享引用）
     for (const t of s.templates) {
       expect(t.textMask).toEqual(DEFAULT_TEXT_MASK)
@@ -189,72 +188,83 @@ describe('normalizeProjectState', () => {
     expect(s.prompts[0].id).toBe('a')
   })
 
-  it('restores the tagline and per-template text masks, falling back to defaults when invalid', () => {
+  it('restores per-prompt taglines and per-template text masks, falling back to defaults when invalid', () => {
     const custom = { x: 0.1, y: 0.05, width: 0.8, height: 0.2, radius: 0.3 }
     const s = normalizeProjectState({
-      tagline: '第一行八个字呀呀\n第二行八个字呀呀',
+      prompts: [
+        { id: 'a', text: 't1', tagline: '第一行八个字呀呀\n第二行八个字呀呀' },
+        { id: 'b', text: 't2', tagline: 123 },
+        { id: 'c', text: 't3' }
+      ],
       templates: [
         { index: 0, textMask: custom },
         { index: 1, textMask: { x: 2, y: 0, width: 0.2, height: 0.2, radius: 0 } }
       ]
     })
-    expect(s.tagline).toBe('第一行八个字呀呀\n第二行八个字呀呀')
+    expect(s.prompts.map((p) => p.tagline)).toEqual(['第一行八个字呀呀\n第二行八个字呀呀', '', ''])
     expect(s.templates[0].textMask).toEqual(custom)
     expect(s.templates[1].textMask).toEqual(DEFAULT_TEXT_MASK)
     expect(s.templates[2].textMask).toEqual(DEFAULT_TEXT_MASK)
 
-    const bad = normalizeProjectState({ tagline: 123, templates: 'nope' })
-    expect(bad.tagline).toBe('')
+    const bad = normalizeProjectState({ prompts: [{ text: 'x' }], templates: 'nope' })
+    expect(bad.prompts[0].tagline).toBe('')
     expect(
       bad.templates.every((t) => JSON.stringify(t.textMask) === JSON.stringify(DEFAULT_TEXT_MASK))
     ).toBe(true)
   })
 })
 
-const VALID_TAGLINE = '原木风客厅实拍图\n这款沙发坐着太舒服'
+const TAGLINES = [
+  '原木风客厅实拍图\n这款沙发坐着太舒服',
+  '卧室暖光氛围感拉满\n面料柔软亲肤又耐看',
+  '阳台晒太阳太惬意了\n配色百搭怎么摆都好看'
+]
 
 describe('parsePromptResponse', () => {
   const valid = {
-    tagline: VALID_TAGLINE,
     prompts: [
-      { scene: '客厅', person: '年轻女性', prompt: '提示词一' },
-      { scene: '卧室', person: '中年男性', prompt: '提示词二' },
-      { scene: '阳台', person: '老人', prompt: '提示词三' }
+      { scene: '客厅', person: '年轻女性', prompt: '提示词一', tagline: TAGLINES[0] },
+      { scene: '卧室', person: '中年男性', prompt: '提示词二', tagline: TAGLINES[1] },
+      { scene: '阳台', person: '老人', prompt: '提示词三', tagline: TAGLINES[2] }
     ]
   }
 
-  it('accepts plain JSON and returns the two-line tagline together with 3 prompts', () => {
+  it('accepts plain JSON and returns 3 prompts each carrying its own two-line tagline', () => {
     const out = parsePromptResponse(JSON.stringify(valid))
-    expect(out.tagline).toBe(VALID_TAGLINE)
-    expect(out.prompts).toHaveLength(3)
-    expect(out.prompts[0]).toEqual({ scene: '客厅', person: '年轻女性', prompt: '提示词一' })
+    expect(out).toHaveLength(3)
+    expect(out[0]).toEqual({
+      scene: '客厅',
+      person: '年轻女性',
+      prompt: '提示词一',
+      tagline: TAGLINES[0]
+    })
+    expect(out.map((p) => p.tagline)).toEqual(TAGLINES)
   })
 
   it('accepts JSON wrapped in a fenced code block', () => {
     const raw = '```json\n' + JSON.stringify(valid, null, 2) + '\n```'
     const out = parsePromptResponse(raw)
-    expect(out.prompts.map((p) => p.prompt)).toEqual(['提示词一', '提示词二', '提示词三'])
-    expect(out.tagline).toBe(VALID_TAGLINE)
+    expect(out.map((p) => p.prompt)).toEqual(['提示词一', '提示词二', '提示词三'])
+    expect(out[1].tagline).toBe(TAGLINES[1])
   })
 
   it('accepts bare fenced code block with whitespace around', () => {
     const raw = '  \n```\n' + JSON.stringify(valid) + '\n```\n  '
-    expect(parsePromptResponse(raw).prompts).toHaveLength(3)
+    expect(parsePromptResponse(raw)).toHaveLength(3)
   })
 
   it('trims prompt text and tolerates missing scene/person', () => {
     const raw = JSON.stringify({
-      tagline: VALID_TAGLINE,
       prompts: [
-        { prompt: '  A  ' },
-        { scene: null, person: 'b', prompt: 'B' },
-        { scene: 'c', prompt: 'C' }
+        { prompt: '  A  ', tagline: TAGLINES[0] },
+        { scene: null, person: 'b', prompt: 'B', tagline: TAGLINES[1] },
+        { scene: 'c', prompt: 'C', tagline: TAGLINES[2] }
       ]
     })
     const out = parsePromptResponse(raw)
-    expect(out.prompts[0]).toEqual({ scene: '', person: '', prompt: 'A' })
-    expect(out.prompts[1].person).toBe('b')
-    expect(out.prompts[1].scene).toBe('')
+    expect(out[0]).toEqual({ scene: '', person: '', prompt: 'A', tagline: TAGLINES[0] })
+    expect(out[1].person).toBe('b')
+    expect(out[1].scene).toBe('')
   })
 
   it('rejects invalid JSON with a readable Chinese error', () => {
@@ -263,13 +273,15 @@ describe('parsePromptResponse', () => {
 
   it('rejects 2 or 4 prompts', () => {
     expect(() =>
-      parsePromptResponse(JSON.stringify({ ...valid, prompts: valid.prompts.slice(0, 2) }))
+      parsePromptResponse(JSON.stringify({ prompts: valid.prompts.slice(0, 2) }))
     ).toThrow(/^提示词生成结果格式无效：/)
     expect(() =>
       parsePromptResponse(
         JSON.stringify({
-          ...valid,
-          prompts: [...valid.prompts, { scene: 'x', person: 'y', prompt: 'z' }]
+          prompts: [
+            ...valid.prompts,
+            { scene: 'x', person: 'y', prompt: 'z', tagline: TAGLINES[0] }
+          ]
         })
       )
     ).toThrow(/^提示词生成结果格式无效：/)
@@ -287,7 +299,7 @@ describe('parsePromptResponse', () => {
     expect(() => parsePromptResponse(JSON.stringify(bad))).toThrow(/^提示词生成结果格式无效：/)
     const ok = JSON.parse(JSON.stringify(valid))
     ok.prompts[0].prompt = 'a'.repeat(4000)
-    expect(parsePromptResponse(JSON.stringify(ok)).prompts[0].prompt).toHaveLength(4000)
+    expect(parsePromptResponse(JSON.stringify(ok))[0].prompt).toHaveLength(4000)
   })
 
   it('rejects non-object payloads', () => {
@@ -295,36 +307,34 @@ describe('parsePromptResponse', () => {
     expect(() => parsePromptResponse('"text"')).toThrow(/提示词生成结果格式无效/)
   })
 
-  it('requires a non-empty two-line tagline of 8-12 chars per line', () => {
-    const without = JSON.parse(JSON.stringify(valid))
-    delete without.tagline
-    expect(() => parsePromptResponse(JSON.stringify(without))).toThrow(/^提示词生成结果格式无效：/)
-    expect(() => parsePromptResponse(JSON.stringify({ ...valid, tagline: '   ' }))).toThrow(
+  it('requires a non-empty two-line tagline of 8-12 chars per line on every prompt', () => {
+    const withTagline = (tagline: unknown): string => {
+      const copy = JSON.parse(JSON.stringify(valid))
+      copy.prompts[1].tagline = tagline
+      return JSON.stringify(copy)
+    }
+    // 缺少 tagline 或为空白
+    expect(() => parsePromptResponse(withTagline(undefined))).toThrow(/^提示词生成结果格式无效：/)
+    expect(() => parsePromptResponse(withTagline('   '))).toThrow(/^提示词生成结果格式无效：/)
+    // 只有一行且字数不足 16
+    expect(() => parsePromptResponse(withTagline('这款沙发坐着太舒服'))).toThrow(
       /^提示词生成结果格式无效：/
     )
-    // 只有一行且字数不足 16
-    expect(() =>
-      parsePromptResponse(JSON.stringify({ ...valid, tagline: '这款沙发坐着太舒服' }))
-    ).toThrow(/^提示词生成结果格式无效：/)
     // 第一行只有 7 个字
-    expect(() =>
-      parsePromptResponse(JSON.stringify({ ...valid, tagline: '这款沙发太舒服\n春夏秋冬东南西北' }))
-    ).toThrow(/^提示词生成结果格式无效：/)
+    expect(() => parsePromptResponse(withTagline('这款沙发太舒服\n春夏秋冬东南西北'))).toThrow(
+      /^提示词生成结果格式无效：/
+    )
     // 第一行 13 个字
     expect(() =>
-      parsePromptResponse(
-        JSON.stringify({ ...valid, tagline: '一二三四五六七八九十十一二\n春夏秋冬东南西北' })
-      )
+      parsePromptResponse(withTagline('一二三四五六七八九十十一二\n春夏秋冬东南西北'))
     ).toThrow(/^提示词生成结果格式无效：/)
     // 三行
     expect(() =>
-      parsePromptResponse(
-        JSON.stringify({ ...valid, tagline: '第一行八个字呀呀\n第二行八个字呀呀\n第三行' })
-      )
+      parsePromptResponse(withTagline('第一行八个字呀呀\n第二行八个字呀呀\n第三行'))
     ).toThrow(/^提示词生成结果格式无效：/)
     const err = (() => {
       try {
-        parsePromptResponse(JSON.stringify({ ...valid, tagline: '太短了' }))
+        parsePromptResponse(withTagline('太短了'))
       } catch (e) {
         return e as Error
       }
@@ -334,24 +344,23 @@ describe('parsePromptResponse', () => {
   })
 
   it('normalizes CRLF, blank lines and single-line taglines into two balanced lines', () => {
-    const crlf = parsePromptResponse(
-      JSON.stringify({ ...valid, tagline: '  原木风客厅实拍图\r\n\r\n这款沙发坐着太舒服  ' })
-    )
-    expect(crlf.tagline).toBe(VALID_TAGLINE)
+    const withTagline = (tagline: string): string => {
+      const copy = JSON.parse(JSON.stringify(valid))
+      copy.prompts[0].tagline = tagline
+      return JSON.stringify(copy)
+    }
+    expect(
+      parsePromptResponse(withTagline('  原木风客厅实拍图\r\n\r\n这款沙发坐着太舒服  '))[0].tagline
+    ).toBe(TAGLINES[0])
     // 24 字上限：12 + 12
-    const max = parsePromptResponse(
-      JSON.stringify({
-        ...valid,
-        tagline: '春夏秋冬东南西北上下左右\n春夏秋冬东南西北上下左右'
-      })
-    )
-    expect(max.tagline).toBe('春夏秋冬东南西北上下左右\n春夏秋冬东南西北上下左右')
+    expect(
+      parsePromptResponse(withTagline('春夏秋冬东南西北上下左右\n春夏秋冬东南西北上下左右'))[0]
+        .tagline
+    ).toBe('春夏秋冬东南西北上下左右\n春夏秋冬东南西北上下左右')
     // 单行 17 字：在中间附近拆成 9 + 8
-    const single = parsePromptResponse(
-      JSON.stringify({ ...valid, tagline: '原木风客厅实拍图这款沙发坐着太舒服' })
-    )
-    expect(single.tagline).toBe('原木风客厅实拍图这\n款沙发坐着太舒服')
-    expect(taglineStats(single.tagline).valid).toBe(true)
+    const single = parsePromptResponse(withTagline('原木风客厅实拍图这款沙发坐着太舒服'))[0].tagline
+    expect(single).toBe('原木风客厅实拍图这\n款沙发坐着太舒服')
+    expect(taglineStats(single).valid).toBe(true)
   })
 })
 
@@ -526,21 +535,29 @@ describe('invalidateGif & markInterruptedTasks', () => {
   })
 })
 
+const VALID_TAGLINE = '原木风客厅实拍图\n这款沙发坐着太舒服'
+
 describe('gif history & clear round', () => {
   function stateWithRound(): ProjectState {
     const s = makeReadyState()
     s.productRefs = [{ ...asset('ref1', 'assets/ref1.png'), order: 1 }]
     s.prompts = [
-      { id: 'pr0', index: 0, scene: 'a', person: 'b', text: 't1' },
-      { id: 'pr1', index: 1, scene: 'a', person: 'b', text: 't2' },
-      { id: 'pr2', index: 2, scene: 'a', person: 'b', text: 't3' }
+      { id: 'pr0', index: 0, scene: 'a', person: 'b', text: 't1', tagline: VALID_TAGLINE },
+      {
+        id: 'pr1',
+        index: 1,
+        scene: 'a',
+        person: 'b',
+        text: 't2',
+        tagline: '第一行八个字呀呀\n第二行八个字呀呀'
+      },
+      { id: 'pr2', index: 2, scene: 'a', person: 'b', text: 't3', tagline: '' }
     ]
     s.settings = {
       textProviderId: 'text-1',
       imageProviderId: 'img-1',
       extraInstruction: '突出面料'
     }
-    s.tagline = VALID_TAGLINE
     s.templates[0] = { ...s.templates[0], libraryEntryId: 'lib-0' }
     s.gif = {
       status: 'ready',
@@ -656,9 +673,9 @@ describe('gif history & clear round', () => {
     })
     expect(cleared.settings).toEqual({ textProviderId: 'text-1', imageProviderId: 'img-1' })
     expect(cleared.templates).toEqual(s.templates)
-    // 推荐语属于本轮商品内容，随清空重置；模板上的文字蒙版保留
-    expect(s.tagline).not.toBe('')
-    expect(cleared.tagline).toBe('')
+    // 推荐语随提示词属于本轮商品内容，清空后一并清除；模板上的文字蒙版保留
+    expect(s.prompts[0].tagline).toBe(VALID_TAGLINE)
+    expect(cleared.prompts).toEqual([])
     expect(cleared.gifHistory).toEqual(s.gifHistory)
     expect(cleared.id).toBe(s.id)
     expect(cleared.name).toBe(s.name)
