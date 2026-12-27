@@ -1097,3 +1097,51 @@ describe('workspace controller: gif history & clear round', () => {
     expect(t3.controller.clearRound()).toEqual({})
   })
 })
+
+describe('workspace controller: delete gif history entry', () => {
+  async function withTwoSaved() {
+    const t = setup(composableState())
+    await openProject(t.store)
+    await t.controller.encodeGif()
+    t.controller.saveGifToHistory('第一件')
+    t.setSaveGif(async (input) => ({
+      id: 'gif-2',
+      path: 'exports/gif-2.gif',
+      name: 'gif-2.gif',
+      mimeType: 'image/gif',
+      width: input.width,
+      height: input.height,
+      bytes: input.bytes.length
+    }))
+    await t.controller.encodeGif()
+    t.controller.saveGifToHistory('第二件')
+    return t
+  }
+
+  it('removes a single entry, keeps the others, and allows saving the current gif again', async () => {
+    const t = await withTwoSaved()
+    let p = t.store.getState().currentProject!
+    expect(p.gifHistory.map((h) => h.label)).toEqual(['第二件', '第一件'])
+    const firstId = p.gifHistory[1].id
+
+    expect(t.controller.deleteGifHistoryEntry(firstId)).toEqual({})
+    p = t.store.getState().currentProject!
+    expect(p.gifHistory.map((h) => h.label)).toEqual(['第二件'])
+
+    // 删除当前 GIF 对应的记录后，可以重新保存为一条新记录
+    expect(t.controller.deleteGifHistoryEntry(p.gifHistory[0].id)).toEqual({})
+    p = t.store.getState().currentProject!
+    expect(p.gifHistory).toEqual([])
+    expect(t.controller.saveGifToHistory('第二件（补）')).toEqual({})
+    p = t.store.getState().currentProject!
+    expect(p.gifHistory.map((h) => h.label)).toEqual(['第二件（补）'])
+    expect(p.gifHistory[0].file.id).toBe('gif-2')
+  })
+
+  it('returns an error for unknown entries and leaves history untouched', async () => {
+    const t = await withTwoSaved()
+    const before = t.store.getState().currentProject!.gifHistory
+    expect(t.controller.deleteGifHistoryEntry('not-exist').error).toBeTruthy()
+    expect(t.store.getState().currentProject!.gifHistory).toEqual(before)
+  })
+})

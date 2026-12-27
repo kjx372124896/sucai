@@ -90,6 +90,8 @@ export type WorkspaceController = {
   cancelGif(): Promise<void>
   /** 把当前合成好的 GIF 记入本模板的历史记录（同一文件重复保存只更新名称） */
   saveGifToHistory(label: string): ActionResult
+  /** 删除一条历史记录（只删除记录，不删除 exports 目录里的 GIF 文件） */
+  deleteGifHistoryEntry(id: string): ActionResult
   /** 清空本轮商品数据，保留模板、蒙版、供应商设置、GIF 偏好与历史记录 */
   clearRound(): ActionResult
   dispose(): void
@@ -775,6 +777,18 @@ export function createWorkspaceController(
     return {}
   }
 
+  function deleteGifHistoryEntry(id: string): ActionResult {
+    const project = store.getState().currentProject
+    if (!project) return { error: '没有打开的项目' }
+    if (!project.gifHistory.some((h) => h.id === id)) return { error: '历史记录不存在' }
+    updateProject(
+      project.id,
+      (p) => ({ ...p, gifHistory: p.gifHistory.filter((h) => h.id !== id) }),
+      true
+    )
+    return {}
+  }
+
   function clearRound(): ActionResult {
     const project = store.getState().currentProject
     if (!project) return { error: '没有打开的项目' }
@@ -828,6 +842,7 @@ export function createWorkspaceController(
     encodeGif,
     cancelGif,
     saveGifToHistory,
+    deleteGifHistoryEntry,
     clearRound,
     dispose
   }
@@ -888,6 +903,8 @@ export function createControllerHandle(factory: () => WorkspaceController): Cont
     },
     saveGifToHistory: (label) =>
       current ? current.saveGifToHistory(label) : { error: '工作区尚未就绪' },
+    deleteGifHistoryEntry: (id) =>
+      current ? current.deleteGifHistoryEntry(id) : { error: '工作区尚未就绪' },
     clearRound: () => (current ? current.clearRound() : { error: '工作区尚未就绪' }),
     dispose: () => {
       const c = current

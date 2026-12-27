@@ -117,7 +117,7 @@ async function configureMockProviders(page: Page, mock: MockProvider): Promise<v
   await expect(dialog).toBeHidden({ timeout: 15_000 })
 }
 
-test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并发出图选图 → 合成 → GIF → 重启恢复 → 失败重试 → 中断恢复', async () => {
+test('完整流程：配置 → 图标首页 → 新建模板 → 蒙版/模板库 → 步骤导航（提示词→出图选图→GIF→历史）→ 保存与删除历史 → 重启恢复 → 失败重试 → 中断恢复 → 清空换下一个商品', async () => {
   const workDir = await mkdtemp(join(tmpdir(), 'wb-e2e-'))
   const userData = join(workDir, 'userData')
   const fixtures = join(workDir, 'fixtures')
@@ -191,21 +191,31 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     await expect(page.getByTestId('template-slot-3').getByText('蒙版已配置')).toBeVisible()
     await expect(page.getByRole('dialog')).toBeHidden()
 
-    /* 5. 生成提示词并修改其中一份 */
+    /* 5. 第 1 步「生成提示词」：生成完成后自动跳到第 2 步；返回第 1 步修改其中一份 */
+    await expect(page.getByTestId('step-nav-1')).toHaveAttribute('aria-current', 'step')
     await page.getByRole('button', { name: '一键生成提示词' }).click()
-    await expect(page.getByTestId('prompt-card-3')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('step-nav-2')).toHaveAttribute('aria-current', 'step', {
+      timeout: 30_000
+    })
+    await page.getByTestId('step-nav-1').click()
+    await expect(page.getByTestId('prompt-card-3')).toBeVisible()
     const prompt1 = page.getByLabel('提示词 1 内容', { exact: true })
     await expect(prompt1).toHaveValue(/A1/)
     await prompt1.fill('修改后的提示词 A1：买家秀四宫格，原木客厅，年轻女性')
+    await expect(page.getByTestId('step-nav-1')).toHaveAttribute('data-done', 'true')
+    await page.getByTestId('step-nav-2').click()
 
-    /* 6. 3 路并发出图并切图 */
+    /* 6. 第 2 步「生成并选图」：3 路并发出图并切图，全部就绪后自动跳到第 3 步 */
     mock.control.imageDelayMs = 400
     await page.getByRole('button', { name: '一键生成图片' }).click()
-    for (const i of [1, 2, 3]) {
-      await expect(page.getByTestId(`group-status-${i}`)).toHaveText(/已就绪/, { timeout: 40_000 })
-    }
+    await expect(page.getByTestId('step-nav-3')).toHaveAttribute('aria-current', 'step', {
+      timeout: 40_000
+    })
     expect(mock.maxConcurrentImages).toBe(3)
+    await expect(page.getByTestId('compositor-section')).toBeVisible()
+    await page.getByTestId('step-nav-2').click()
     for (const i of [1, 2, 3]) {
+      await expect(page.getByTestId(`group-status-${i}`)).toHaveText(/已就绪/)
       for (const t of [1, 2, 3, 4]) {
         await expect(page.getByTestId(`group-${i}-tile-${t}`)).toBeVisible()
       }
@@ -220,7 +230,7 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     const assets = await readdir(join(projectDir, 'assets'))
     expect(assets.filter((f) => f.endsWith('-tile1.png'))).toHaveLength(3)
 
-    /* 7. 选图：尝试选第 4 张被拒绝；取消一张后改选；调整槽位顺序 */
+    /* 7. 选图：尝试选第 4 张被拒绝；取消一张后改选；调整槽位顺序（停留在第 2 步） */
     await page.getByTestId('group-1-tile-4').click()
     await expect(page.getByTestId('selection-error')).toHaveText('每组只能选择 3 张，请先取消一张')
     await page.getByTestId('group-1-tile-2').click()
@@ -234,8 +244,10 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     await expect(page.getByTestId('group-1-slot-1')).toContainText('第 3 格')
     await expect(page.getByTestId('group-1-slot-2')).toContainText('第 1 格')
     await expect(page.getByTestId('group-1-slot-3')).toContainText('第 4 格')
+    await expect(page.getByTestId('step-nav-2')).toHaveAttribute('aria-current', 'step')
 
-    /* 8. 合成编辑器：拖动槽位并缩放，确认变换保存 */
+    /* 8. 第 3 步「GIF 合并」：拖动槽位并缩放，确认变换保存 */
+    await page.getByTestId('step-nav-3').click()
     const canvas = page.getByTestId('composite-canvas')
     await expect(canvas).toBeVisible({ timeout: 20_000 })
     await expect(page.getByText('正在载入图片…')).toBeHidden({ timeout: 20_000 })
@@ -265,19 +277,23 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     expect(Math.abs(dragged.offsetX) + Math.abs(dragged.offsetY)).toBeGreaterThan(0)
     expect((await readProject(userData)).groups[0].selected).toEqual([2, 0, 3])
 
-    /* 9. 选择帧间隔与输出长边并合成 GIF */
+    /* 9. 选择帧间隔与输出长边并合成 GIF：完成后自动跳到第 4 步「历史记录」 */
     await expect(page.getByTestId('compositor-output-size')).toContainText('480×640')
     await page.selectOption('[data-testid="gif-frame-duration"]', '1000')
     await page.selectOption('[data-testid="gif-output-long-edge"]', '1080')
     await page.getByTestId('encode-gif-button').click()
-    await expect(page.getByTestId('gif-preview')).toBeVisible({ timeout: 90_000 })
+    await expect(page.getByTestId('step-nav-4')).toHaveAttribute('aria-current', 'step', {
+      timeout: 90_000
+    })
+    await expect(page.getByTestId('history-panel')).toBeVisible()
+    await expect(page.getByTestId('current-gif-preview')).toBeVisible()
     await expect(page.getByTestId('gif-ready-badge')).toBeVisible()
     await expect
       .poll(
         async () =>
           page.evaluate(() => {
             const img = document.querySelector(
-              '[data-testid="gif-preview"]'
+              '[data-testid="current-gif-preview"]'
             ) as HTMLImageElement | null
             return Boolean(img && img.complete && img.naturalWidth > 0)
           }),
@@ -298,87 +314,19 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     expect(gifBytes.subarray(0, 6).toString('ascii')).toBe('GIF89a')
     expect(gifBytes.length).toBeGreaterThan(1000)
 
-    // 另存为…（拦截保存对话框到临时文件）
+    // 第 3 步仍可看到合成预览与「已合成」标记，并可另存为
+    await page.getByTestId('step-nav-3').click()
+    await expect(page.getByTestId('gif-preview')).toBeVisible()
+    await expect(page.getByTestId('gif-ready-badge')).toBeVisible()
     const exported = join(workDir, 'exported-copy.gif')
     await patchSaveDialog(app, exported)
     await page.getByTestId('gif-saveas-button').click()
     await expect.poll(async () => existsSync(exported), { timeout: 10_000 }).toBe(true)
     expect((await readFile(exported)).equals(gifBytes)).toBe(true)
 
-    /* 10. 关闭并重启应用：项目自动恢复（提示词/切图/选图/蒙版/变换/GIF） */
-    await app.close()
-    app = await launchApp(userData)
-    page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
-    await expect(page.getByTestId('feature-gif')).toBeVisible()
-    await page.getByTestId('feature-gif').click()
-    await expect(page.getByTestId('template-card')).toHaveCount(1)
-    await page.getByRole('button', { name: '打开模板 E2E 买家秀项目' }).click()
-    await expect(page.getByTestId('workflow')).toBeVisible()
-    await expect(page.getByLabel('提示词 1 内容', { exact: true })).toHaveValue(/修改后的提示词 A1/)
-    await expect(page.getByTestId('prompt-card-3')).toContainText('C3')
-    await expect(page.getByTestId('template-slot-1').getByText('蒙版已配置')).toBeVisible()
-    await expect(page.getByTestId('template-slot-3').getByText('来自模板库')).toBeVisible()
-    await expect(page.getByTestId('group-1-tile-4')).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByTestId('group-1-selected-count')).toHaveText('已选 3/3')
-    await expect(page.getByTestId('group-1-slot-1')).toContainText('第 3 格')
-    await expect(page.getByTestId('gif-preview')).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByTestId('gif-stale')).toHaveCount(0)
-    await expect(page.getByTestId('zoom-value')).toHaveText('×1.00')
-    const restored = await readProject(userData)
-    expect(restored.groups[0].transforms[0].scale).toBe(1.5)
-    expect(restored.groups[0].selected).toEqual([2, 0, 3])
-    expect(restored.gif.status).toBe('ready')
-
-    /* 11. 单组失败与单独重试：第 2 组返回 500，其余组就绪 */
-    mock.reset()
-    mock.control.failPromptIncludes = 'B2'
-    await page.getByRole('button', { name: '一键生成图片' }).click()
-    await expect(page.getByTestId('group-status-1')).toHaveText(/已就绪/, { timeout: 40_000 })
-    await expect(page.getByTestId('group-status-3')).toHaveText(/已就绪/, { timeout: 40_000 })
-    await expect(page.getByTestId('group-status-2')).toHaveText(/失败/, { timeout: 40_000 })
-    await expect(page.getByTestId('group-card-2')).toContainText('HTTP 500')
-    const imageCallsBefore = mock.requests.filter((r) => r.kind === 'image').length
-    expect(imageCallsBefore).toBe(3)
-
-    mock.control.failPromptIncludes = null
-    await page.getByTestId('group-card-2').getByRole('button', { name: '重试本组' }).click()
-    await expect(page.getByTestId('group-status-2')).toHaveText(/已就绪/, { timeout: 40_000 })
-    // 只重新提交失败的那一组
-    expect(mock.requests.filter((r) => r.kind === 'image').length).toBe(imageCallsBefore + 1)
-    expect(mock.requests.filter((r) => r.kind === 'image')[imageCallsBefore].prompt).toContain('B2')
-    // 新结果替换旧结果后旧 GIF 被标记为过期
-    await expect(page.getByTestId('gif-stale')).toBeVisible()
-
-    /* 12. 生成中重启：状态变为「已中断，请重试」，旧数据保留，可重试恢复 */
-    mock.control.hang = true
-    await page.getByRole('button', { name: '一键生成图片' }).click()
-    await expect(page.getByTestId('group-status-1')).toHaveText(/生成中/, { timeout: 20_000 })
-    await expect(page.getByTestId('group-status-2')).toHaveText(/生成中/)
-    await expect(page.getByTestId('group-status-3')).toHaveText(/生成中/)
-    await app.close()
-
-    mock.control.hang = false
-    app = await launchApp(userData)
-    page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
-    await page.getByTestId('feature-gif').click()
-    await page.getByRole('button', { name: '打开模板 E2E 买家秀项目' }).click()
-    await expect(page.getByTestId('group-status-1')).toHaveText(/已中断/, { timeout: 20_000 })
-    await expect(page.getByTestId('group-status-2')).toHaveText(/已中断/)
-    await expect(page.getByTestId('group-status-3')).toHaveText(/已中断/)
-    // 旧切图与选图保留
-    await expect(page.getByTestId('group-1-tile-4')).toBeVisible()
-    await expect(page.getByTestId('group-2-tile-4')).toBeVisible()
-    await expect(page.getByTestId('group-1-selected-count')).toHaveText('已选 3/3')
-    await expect(page.getByTestId('gif-preview')).toBeVisible()
-
-    // 重试本组恢复
-    await page.getByTestId('group-card-1').getByRole('button', { name: '重试本组' }).click()
-    await expect(page.getByTestId('group-status-1')).toHaveText(/已就绪/, { timeout: 40_000 })
-    await expect(page.getByTestId('group-status-2')).toHaveText(/已中断/)
-
-    /* 13. 保存 GIF 到历史 → 历史可再次另存 → 清空本轮（模板与历史保留） */
+    // 第 4 步：保存 GIF 到历史记录 → 再次另存 → 删除记录 → 重新保存
+    await page.getByTestId('step-nav-4').click()
+    await expect(page.getByTestId('gif-history-empty')).toBeVisible()
     await page.getByTestId('save-gif-button').click()
     const saveDialog = page.getByRole('dialog')
     await expect(saveDialog).toBeVisible()
@@ -404,20 +352,151 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     await expect.poll(async () => existsSync(historyExport), { timeout: 10_000 }).toBe(true)
     expect((await readFile(historyExport)).equals(gifBytes)).toBe(true)
 
+    // 删除历史记录（确认后只删除记录，GIF 文件仍在磁盘）
+    await page.getByTestId('gif-history-delete').click()
+    const deleteDialog = page.getByRole('dialog')
+    await expect(deleteDialog).toBeVisible()
+    await deleteDialog.getByRole('button', { name: '删除记录' }).click()
+    await expect(deleteDialog).toBeHidden()
+    await expect(page.getByTestId('gif-history-item')).toHaveCount(0)
+    await expect(page.getByTestId('gif-history-empty')).toBeVisible()
+    await expect(page.getByTestId('gif-saved-badge')).toHaveCount(0)
+    await expect
+      .poll(async () => (await readProject(userData)).gifHistory?.length ?? 0, { timeout: 10_000 })
+      .toBe(0)
+    expect(existsSync(join(projectDir, gifFile))).toBe(true)
+
+    // 再次保存，供重启后验证历史恢复
+    await page.getByTestId('save-gif-button').click()
+    const saveDialogAgain = page.getByRole('dialog')
+    await saveDialogAgain.getByTestId('gif-history-label-input').fill('第一件商品')
+    await saveDialogAgain.getByTestId('confirm-save-gif-button').click()
+    await expect(saveDialogAgain).toBeHidden()
+    await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
+
+    /* 10. 关闭并重启应用：直接进入第 4 步（GIF 已合成），各步骤数据恢复 */
+    await app.close()
+    app = await launchApp(userData)
+    page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await expect(page.getByTestId('feature-gif')).toBeVisible()
+    await page.getByTestId('feature-gif').click()
+    await expect(page.getByTestId('template-card')).toHaveCount(1)
+    await page.getByRole('button', { name: '打开模板 E2E 买家秀项目' }).click()
+    await expect(page.getByTestId('workflow')).toBeVisible()
+    await expect(page.getByTestId('step-nav-4')).toHaveAttribute('aria-current', 'step', {
+      timeout: 20_000
+    })
+    await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
+    await expect(page.getByTestId('gif-history-label')).toHaveText('第一件商品')
+    await expect(page.getByTestId('gif-saved-badge')).toBeVisible()
+    await expect(page.getByTestId('current-gif-preview')).toBeVisible()
+    await expect(page.getByTestId('template-slot-1').getByText('蒙版已配置')).toBeVisible()
+    await expect(page.getByTestId('template-slot-3').getByText('来自模板库')).toBeVisible()
+
+    await page.getByTestId('step-nav-1').click()
+    await expect(page.getByLabel('提示词 1 内容', { exact: true })).toHaveValue(/修改后的提示词 A1/)
+    await expect(page.getByTestId('prompt-card-3')).toContainText('C3')
+
+    await page.getByTestId('step-nav-2').click()
+    await expect(page.getByTestId('group-1-tile-4')).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('group-1-selected-count')).toHaveText('已选 3/3')
+    await expect(page.getByTestId('group-1-slot-1')).toContainText('第 3 格')
+
+    await page.getByTestId('step-nav-3').click()
+    await expect(page.getByTestId('gif-preview')).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('gif-stale')).toHaveCount(0)
+    await expect(page.getByTestId('zoom-value')).toHaveText('×1.00')
+    const restored = await readProject(userData)
+    expect(restored.groups[0].transforms[0].scale).toBe(1.5)
+    expect(restored.groups[0].selected).toEqual([2, 0, 3])
+    expect(restored.gif.status).toBe('ready')
+    expect(restored.gifHistory?.length ?? 0).toBe(1)
+
+    /* 11. 单组失败与单独重试：第 2 组返回 500，其余组就绪；重试成功后自动跳到第 3 步 */
+    await page.getByTestId('step-nav-2').click()
+    mock.reset()
+    mock.control.failPromptIncludes = 'B2'
+    await page.getByRole('button', { name: '一键生成图片' }).click()
+    await expect(page.getByTestId('group-status-1')).toHaveText(/已就绪/, { timeout: 40_000 })
+    await expect(page.getByTestId('group-status-3')).toHaveText(/已就绪/, { timeout: 40_000 })
+    await expect(page.getByTestId('group-status-2')).toHaveText(/失败/, { timeout: 40_000 })
+    await expect(page.getByTestId('group-card-2')).toContainText('HTTP 500')
+    const imageCallsBefore = mock.requests.filter((r) => r.kind === 'image').length
+    expect(imageCallsBefore).toBe(3)
+    await expect(page.getByTestId('step-nav-2')).toHaveAttribute('aria-current', 'step')
+
+    mock.control.failPromptIncludes = null
+    await page.getByTestId('group-card-2').getByRole('button', { name: '重试本组' }).click()
+    await expect(page.getByTestId('step-nav-3')).toHaveAttribute('aria-current', 'step', {
+      timeout: 40_000
+    })
+    // 只重新提交失败的那一组
+    expect(mock.requests.filter((r) => r.kind === 'image').length).toBe(imageCallsBefore + 1)
+    expect(mock.requests.filter((r) => r.kind === 'image')[imageCallsBefore].prompt).toContain('B2')
+    // 新结果替换旧结果后旧 GIF 被标记为过期
+    await expect(page.getByTestId('gif-stale')).toBeVisible()
+
+    /* 12. 生成中重启：状态变为「已中断，请重试」，旧数据保留，可重试恢复 */
+    await page.getByTestId('step-nav-2').click()
+    mock.control.hang = true
+    await page.getByRole('button', { name: '一键生成图片' }).click()
+    await expect(page.getByTestId('group-status-1')).toHaveText(/生成中/, { timeout: 20_000 })
+    await expect(page.getByTestId('group-status-2')).toHaveText(/生成中/)
+    await expect(page.getByTestId('group-status-3')).toHaveText(/生成中/)
+    await app.close()
+
+    mock.control.hang = false
+    app = await launchApp(userData)
+    page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await page.getByTestId('feature-gif').click()
+    await page.getByRole('button', { name: '打开模板 E2E 买家秀项目' }).click()
+    // 三组仍处于中断 → 打开后停在未完成的第 2 步
+    await expect(page.getByTestId('step-nav-2')).toHaveAttribute('aria-current', 'step', {
+      timeout: 20_000
+    })
+    await expect(page.getByTestId('group-status-1')).toHaveText(/已中断/, { timeout: 20_000 })
+    await expect(page.getByTestId('group-status-2')).toHaveText(/已中断/)
+    await expect(page.getByTestId('group-status-3')).toHaveText(/已中断/)
+    // 旧切图与选图保留
+    await expect(page.getByTestId('group-1-tile-4')).toBeVisible()
+    await expect(page.getByTestId('group-2-tile-4')).toBeVisible()
+    await expect(page.getByTestId('group-1-selected-count')).toHaveText('已选 3/3')
+    await page.getByTestId('step-nav-3').click()
+    await expect(page.getByTestId('gif-preview')).toBeVisible()
+    await page.getByTestId('step-nav-4').click()
+    await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
+
+    // 重试本组恢复（其余两组仍是已中断，不触发自动跳转）
+    await page.getByTestId('step-nav-2').click()
+    await page.getByTestId('group-card-1').getByRole('button', { name: '重试本组' }).click()
+    await expect(page.getByTestId('group-status-1')).toHaveText(/已就绪/, { timeout: 40_000 })
+    await expect(page.getByTestId('group-status-2')).toHaveText(/已中断/)
+    await expect(page.getByTestId('step-nav-2')).toHaveAttribute('aria-current', 'step')
+
+    /* 13. 清空本轮：只清空界面状态，自动回到第 1 步；模板、蒙版与历史记录保留 */
+    await page.getByTestId('step-nav-4').click()
     await page.getByTestId('clear-round-button').click()
     const clearDialog = page.getByRole('dialog')
     await expect(clearDialog).toBeVisible()
     await clearDialog.getByRole('button', { name: '清空，换下一个商品' }).click()
     await expect(clearDialog).toBeHidden()
+    await expect(page.getByTestId('step-nav-1')).toHaveAttribute('aria-current', 'step')
     await expect(page.getByTestId('product-ref-item')).toHaveCount(0)
     await expect(page.getByTestId('prompt-card-1')).toHaveCount(0)
+    await page.getByTestId('step-nav-2').click()
     await expect(page.getByTestId('group-status-1')).toHaveText(/待生成/)
     await expect(page.getByTestId('group-status-3')).toHaveText(/待生成/)
+    await page.getByTestId('step-nav-3').click()
     await expect(page.getByTestId('gif-preview')).toHaveCount(0)
-    // 模板图片与蒙版、历史记录保留
     await expect(page.getByTestId('template-slot-1').getByText('蒙版已配置')).toBeVisible()
     await expect(page.getByTestId('template-slot-3').getByText('来自模板库')).toBeVisible()
+    await page.getByTestId('step-nav-4').click()
     await expect(page.getByTestId('gif-history-item')).toHaveCount(1)
+    await expect(page.getByTestId('gif-history-label')).toHaveText('第一件商品')
+    await expect(page.getByTestId('current-gif-preview')).toHaveCount(0)
+    await expect(page.getByTestId('go-to-gif-step')).toBeVisible()
     await expect(page.getByTestId('clear-round-button')).toBeDisabled()
     await expect
       .poll(
@@ -437,19 +516,25 @@ test('完整流程：配置 → 素材与蒙版/模板库 → 提示词 → 并�
     // 只清空界面数据：本轮文件仍在磁盘
     expect(existsSync(join(projectDir, gifFile))).toBe(true)
 
-    /* 14. 同一个模板继续处理下一个商品 */
+    /* 14. 同一个模板继续处理下一个商品：每步完成后依次自动跳转 1 → 2 → 3 → 4 */
+    await page.getByTestId('step-nav-1').click()
     mock.reset()
     await patchOpenDialog(app, [ref1])
     await page.getByRole('button', { name: '导入商品参考图' }).click()
     await expect(page.getByTestId('product-ref-item')).toHaveCount(1)
     await page.getByRole('button', { name: '一键生成提示词' }).click()
-    await expect(page.getByTestId('prompt-card-3')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('step-nav-2')).toHaveAttribute('aria-current', 'step', {
+      timeout: 30_000
+    })
     await page.getByRole('button', { name: '一键生成图片' }).click()
-    for (const i of [1, 2, 3]) {
-      await expect(page.getByTestId(`group-status-${i}`)).toHaveText(/已就绪/, { timeout: 40_000 })
-    }
+    await expect(page.getByTestId('step-nav-3')).toHaveAttribute('aria-current', 'step', {
+      timeout: 40_000
+    })
     await page.getByTestId('encode-gif-button').click()
-    await expect(page.getByTestId('gif-ready-badge')).toBeVisible({ timeout: 90_000 })
+    await expect(page.getByTestId('step-nav-4')).toHaveAttribute('aria-current', 'step', {
+      timeout: 90_000
+    })
+    await expect(page.getByTestId('gif-ready-badge')).toBeVisible()
     await page.getByTestId('save-gif-button').click()
     const saveDialog2 = page.getByRole('dialog')
     await expect(saveDialog2).toBeVisible()

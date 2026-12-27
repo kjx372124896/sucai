@@ -1,27 +1,41 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   invalidateGif,
   type ProjectState,
   type PromptDraft,
   type TemplateMask
 } from '@shared/contracts'
-import { useWorkspaceController } from '../hooks/use-workspace-controller'
+import { useWorkspaceController, type ActionResult } from '../hooks/use-workspace-controller'
 import { getBridge, ipcErrorMessage } from '../lib/bridge'
+import {
+  advanceStep,
+  initialWorkspaceStep,
+  stepSnapshot,
+  type StepSnapshot,
+  type WorkspaceStep
+} from '../lib/workspace-steps'
 import { getProjectStore, useProjectStore } from '../stores/project-store'
 import { TopBar } from './TopBar'
 import { Compositor } from './workspace/Compositor'
+import { GifPanel, computeAspectState } from './workspace/GifPanel'
 import { GroupsPanel } from './workspace/GroupsPanel'
+import { HistoryPanel } from './workspace/HistoryPanel'
 import { LeftPanel } from './workspace/LeftPanel'
 import { MaskEditor } from './workspace/MaskEditor'
 import { PromptPanel } from './workspace/PromptPanel'
+import { StepNav } from './workspace/StepNav'
 import { toast } from './ui/Toast'
 
-/** 主工作区：顶部栏 + 左栏素材（320px）+ 右栏步骤区。 */
+/** 主工作区：顶部栏 + 左栏素材（320px，始终可见）+ 右栏步骤导航与当前步骤内容。 */
 export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): React.JSX.Element {
   const project = useProjectStore((s) => s.currentProject)
   const [maskEditorIndex, setMaskEditorIndex] = useState<0 | 1 | 2 | null>(null)
   const [selectionError, setSelectionError] = useState<string>()
   const [gifProgress, setGifProgress] = useState<number | null>(null)
+  const [step, setStep] = useState<WorkspaceStep>(1)
+  const scrollRef = useRef<HTMLElement>(null)
+  const initialisedFor = useRef<string | null>(null)
+  const prevSnapshot = useRef<StepSnapshot | null>(null)
   const controller = useWorkspaceController({
     onGifProgress: (p) => setGifProgress(p ? p.done / p.total : null)
   })
@@ -75,15 +89,42 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
     []
   )
 
+  // 打开模板时进入首个未完成的步骤；每次状态变化后判断是否完成了一步并自动前进
+  useEffect(() => {
+    if (!project) return
+    if (initialisedFor.current !== project.id) {
+      initialisedFor.current = project.id
+      prevSnapshot.current = stepSnapshot(project)
+      setStep(initialWorkspaceStep(project))
+      return
+    }
+    const prev = prevSnapshot.current
+    const snap = stepSnapshot(project)
+    prevSnapshot.current = snap
+    if (!prev) return
+    const target = advanceStep(prev, project, step)
+    if (target !== step) setStep(target)
+  }, [project, step])
+
+  // 切换步骤时回到内容顶部
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 })
+  }, [step])
+
   if (!project) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-[var(--wb-text-muted)]">
-        正在打开项目…
+        正在打开模板…
       </div>
     )
   }
 
   const editingTemplate = maskEditorIndex !== null ? project.templates[maskEditorIndex] : null
+  const gifBusy = project.gif.status === 'encoding'
+  const roundBusy =
+    project.promptRun.status === 'generating' ||
+    project.groups.some((g) => g.status === 'generating' || g.status === 'splitting')
+  const { aspectError } = computeAspectState(project)
 
   const handlePromptChange = (
     index: number,
@@ -111,6 +152,16 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
     if (res.error) toast('warning', res.error)
   }
 
+  const handleClearRound = (): ActionResult => {
+    const res = controller.clearRound()
+    if (!res.error) {
+      setSelectionError(undefined)
+      setGifProgress(null)
+      setStep(1)
+    }
+    return res
+  }
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--wb-bg)]">
       <TopBar onOpenSettings={onOpenSettings} />
@@ -122,74 +173,93 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
           <LeftPanel onOpenMaskEditor={(i) => setMaskEditorIndex(i)} />
         </aside>
         <section
+          ref={scrollRef}
           aria-label="工作流"
           className="min-w-0 flex-1 overflow-y-auto"
           data-testid="workflow"
         >
-          <div className="mx-auto flex max-w-[980px] flex-col gap-8 p-5">
-            <PromptPanel
-              state={project}
-              onTextProviderChange={(id) =>
-                updateProject((p) => ({
-                  ...p,
-                  settings: { ...p.settings, textProviderId: id || undefined }
-                }))
-              }
-              onImageProviderChange={(id) =>
-                updateProject((p) => ({
-                  ...p,
-                  settings: { ...p.settings, imageProviderId: id || undefined }
-                }))
-              }
-              onExtraInstructionChange={(value) =>
-                updateProject((p) => ({
-                  ...p,
-                  settings: { ...p.settings, extraInstruction: value }
-                }))
-              }
-              onGeneratePrompts={() => void controller.generatePrompts()}
-              onCancelPrompts={() => void controller.cancelPrompts()}
-              onPromptChange={handlePromptChange}
-            />
-
-            <GroupsPanel
-              state={project}
-              selectionError={selectionError}
-              onGenerateImages={() => void handleGenerateImages()}
-              onCancelImages={() => void controller.cancelImages()}
-              onRetryGroup={(i) => void handleRetryGroup(i)}
-              onRetrySplit={(i) => void controller.retrySplit(i)}
-              onToggleTile={handleToggleTile}
-              onMoveTile={(g, from, to) => {
-                controller.moveTile(g, from, to)
-                setSelectionError(undefined)
-              }}
-            />
-
-            <Compositor
-              state={project}
-              gifBusy={project.gif.status === 'encoding'}
-              gifProgress={gifProgress}
-              roundBusy={
-                project.promptRun.status === 'generating' ||
-                project.groups.some((g) => g.status === 'generating' || g.status === 'splitting')
-              }
-              onTransformChange={(g, s, t) => controller.updateSlotTransform(g, s, t)}
-              onSetFrameDuration={(ms) => controller.setGifFrameDuration(ms)}
-              onSetOutputLongEdge={(px) => controller.setGifOutputLongEdge(px)}
-              onEncodeGif={() => void controller.encodeGif()}
-              onCancelGif={() => void controller.cancelGif()}
-              onSaveGif={(label) => controller.saveGifToHistory(label)}
-              onClearRound={() => {
-                const res = controller.clearRound()
-                if (!res.error) {
-                  setSelectionError(undefined)
-                  setGifProgress(null)
+          <div className="sticky top-0 z-10 border-b border-[var(--wb-border)] bg-[var(--wb-bg)]/95 backdrop-blur">
+            <div className="mx-auto max-w-[980px] px-5 py-2.5">
+              <StepNav state={project} step={step} onSelect={(s) => setStep(s)} />
+            </div>
+          </div>
+          <div className="mx-auto flex max-w-[980px] flex-col gap-6 p-5">
+            {step === 1 && (
+              <PromptPanel
+                state={project}
+                onTextProviderChange={(id) =>
+                  updateProject((p) => ({
+                    ...p,
+                    settings: { ...p.settings, textProviderId: id || undefined }
+                  }))
                 }
-                return res
-              }}
-              onOpenMaskEditor={(i) => setMaskEditorIndex(i)}
-            />
+                onImageProviderChange={(id) =>
+                  updateProject((p) => ({
+                    ...p,
+                    settings: { ...p.settings, imageProviderId: id || undefined }
+                  }))
+                }
+                onExtraInstructionChange={(value) =>
+                  updateProject((p) => ({
+                    ...p,
+                    settings: { ...p.settings, extraInstruction: value }
+                  }))
+                }
+                onGeneratePrompts={() => void controller.generatePrompts()}
+                onCancelPrompts={() => void controller.cancelPrompts()}
+                onPromptChange={handlePromptChange}
+              />
+            )}
+
+            {step === 2 && (
+              <GroupsPanel
+                state={project}
+                selectionError={selectionError}
+                onGenerateImages={() => void handleGenerateImages()}
+                onCancelImages={() => void controller.cancelImages()}
+                onRetryGroup={(i) => void handleRetryGroup(i)}
+                onRetrySplit={(i) => void controller.retrySplit(i)}
+                onToggleTile={handleToggleTile}
+                onMoveTile={(g, from, to) => {
+                  controller.moveTile(g, from, to)
+                  setSelectionError(undefined)
+                }}
+              />
+            )}
+
+            {step === 3 && (
+              <>
+                <Compositor
+                  state={project}
+                  onTransformChange={(g, s, t) => controller.updateSlotTransform(g, s, t)}
+                  onOpenMaskEditor={(i) => setMaskEditorIndex(i)}
+                />
+                <GifPanel
+                  state={project}
+                  aspectError={aspectError}
+                  gifBusy={gifBusy}
+                  gifProgress={gifProgress}
+                  roundBusy={roundBusy}
+                  onSetFrameDuration={(ms) => controller.setGifFrameDuration(ms)}
+                  onSetOutputLongEdge={(px) => controller.setGifOutputLongEdge(px)}
+                  onEncode={() => void controller.encodeGif()}
+                  onCancel={() => void controller.cancelGif()}
+                  onClearRound={handleClearRound}
+                />
+              </>
+            )}
+
+            {step === 4 && (
+              <HistoryPanel
+                state={project}
+                gifBusy={gifBusy}
+                roundBusy={roundBusy}
+                onSaveGif={(label) => controller.saveGifToHistory(label)}
+                onDeleteHistory={(id) => controller.deleteGifHistoryEntry(id)}
+                onClearRound={handleClearRound}
+                onGoToGif={() => setStep(3)}
+              />
+            )}
           </div>
         </section>
       </div>

@@ -7,13 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent
 } from 'react'
 import { Minus, Pencil, Plus, RotateCcw } from 'lucide-react'
-import type {
-  GifFrameDurationMs,
-  GifOutputLongEdge,
-  ProjectState,
-  SlotTransform,
-  TemplateMask
-} from '@shared/contracts'
+import type { ProjectState, SlotTransform, TemplateMask } from '@shared/contracts'
 import { maskPixelRect } from '@shared/geometry'
 import {
   drawComposite,
@@ -25,26 +19,15 @@ import {
   useDecodedImages,
   type Size
 } from '../../hooks/use-compositor'
-import type { ActionResult } from '../../hooks/use-workspace-controller'
 import { mediaUrl } from '../../lib/media'
 import { cn } from '../../lib/cn'
 import { Button } from '../ui/Button'
 import { SectionHeading } from '../ui/Field'
-import { GifPanel, computeAspectState } from './GifPanel'
+import { computeAspectState } from './GifPanel'
 
 export type CompositorProps = {
   state: ProjectState
-  gifBusy: boolean
-  gifProgress: number | null
-  /** 提示词/出图/切图中：此时不能保存历史或清空本轮 */
-  roundBusy: boolean
   onTransformChange: (groupIndex: 0 | 1 | 2, slotIndex: 0 | 1 | 2, transform: SlotTransform) => void
-  onSetFrameDuration: (ms: GifFrameDurationMs) => void
-  onSetOutputLongEdge: (px: GifOutputLongEdge) => void
-  onEncodeGif: () => void
-  onCancelGif: () => void
-  onSaveGif: (label: string) => ActionResult
-  onClearRound: () => ActionResult
   onOpenMaskEditor: (index: 0 | 1 | 2) => void
 }
 
@@ -60,16 +43,7 @@ type DragState = {
 /** 合成编辑器：模板 1/2/3 页签、蒙版内拖动/缩放图片，以及 GIF 面板。 */
 export function Compositor({
   state,
-  gifBusy,
-  gifProgress,
-  roundBusy,
   onTransformChange,
-  onSetFrameDuration,
-  onSetOutputLongEdge,
-  onEncodeGif,
-  onCancelGif,
-  onSaveGif,
-  onClearRound,
   onOpenMaskEditor
 }: CompositorProps): React.JSX.Element {
   const [tab, setTab] = useState<0 | 1 | 2>(0)
@@ -275,11 +249,11 @@ export function Compositor({
   const zoomAvailable = Boolean(selectedTransform && selectedBitmap)
 
   return (
-    <section aria-label="模板合成与 GIF" data-testid="compositor-section">
+    <section aria-label="模板合成预览" data-testid="compositor-section">
       <SectionHeading
         step="3"
-        title="模板合成与 GIF"
-        description="每组 3 张选中图按槽位 1→3 嵌入对应模板的蒙版区域；可在蒙版内拖动平移与缩放，最后合成 3 帧循环 GIF。"
+        title="模板合成预览"
+        description="每组 3 张选中图按槽位 1→3 嵌入对应模板的蒙版区域；可在蒙版内拖动平移与缩放，确认后在下方合成 GIF。"
         actions={
           resolved.ok ? (
             <span
@@ -467,20 +441,6 @@ export function Compositor({
               </p>
             </>
           )}
-
-          <GifPanel
-            state={state}
-            aspectError={aspectError}
-            gifBusy={gifBusy}
-            gifProgress={gifProgress}
-            roundBusy={roundBusy}
-            onSetFrameDuration={onSetFrameDuration}
-            onSetOutputLongEdge={onSetOutputLongEdge}
-            onEncode={onEncodeGif}
-            onCancel={onCancelGif}
-            onSaveGif={onSaveGif}
-            onClearRound={onClearRound}
-          />
         </div>
       </div>
     </section>

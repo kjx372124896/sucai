@@ -2,12 +2,10 @@ import { useState } from 'react'
 import {
   AlertTriangle,
   BookmarkCheck,
-  BookmarkPlus,
   CheckCircle2,
   Eraser,
   ExternalLink,
   Film,
-  History,
   Loader2,
   RefreshCw,
   Square
@@ -17,7 +15,6 @@ import {
   TEMPLATE_ASPECT_ERROR,
   canOpenCompositor,
   type GifFrameDurationMs,
-  type GifHistoryEntry,
   type GifOutputLongEdge,
   type ProjectState
 } from '@shared/contracts'
@@ -26,8 +23,8 @@ import type { ActionResult } from '../../hooks/use-workspace-controller'
 import { getBridge, ipcErrorMessage } from '../../lib/bridge'
 import { mediaUrl } from '../../lib/media'
 import { Button } from '../ui/Button'
-import { Badge, Field } from '../ui/Field'
-import { ConfirmDialog, Modal } from '../ui/Modal'
+import { Badge } from '../ui/Field'
+import { ConfirmDialog } from '../ui/Modal'
 import { toast } from '../ui/Toast'
 
 export type GifPanelProps = {
@@ -36,14 +33,12 @@ export type GifPanelProps = {
   aspectError?: string
   gifBusy: boolean
   gifProgress: number | null
-  /** 提示词/出图/切图中：此时不能保存历史或清空本轮 */
+  /** 提示词/出图/切图中：此时不能清空本轮 */
   roundBusy: boolean
   onSetFrameDuration: (ms: GifFrameDurationMs) => void
   onSetOutputLongEdge: (px: GifOutputLongEdge) => void
   onEncode: () => void
   onCancel: () => void
-  /** 把当前 GIF 记入本模板的历史记录（同一文件重复保存只更新名称） */
-  onSaveGif: (label: string) => ActionResult
   /** 清空本轮商品数据，保留模板、蒙版与历史记录 */
   onClearRound: () => ActionResult
 }
@@ -54,24 +49,7 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
-function formatSavedAt(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
-}
-
-function suggestedGifName(entry: GifHistoryEntry): string {
-  const label = entry.label.trim().replace(/\.[^.]+$/, '')
-  return label ? `${label}.gif` : entry.file.name
-}
-
-/** GIF 合成结果面板：合成按钮/进度、保存到历史、预览、过期提示、历史记录、清空本轮。 */
+/** 第 3 步「GIF 合并」：帧间隔/输出长边、合成按钮与进度、结果预览、另存为、清空本轮。 */
 export function GifPanel({
   state,
   aspectError,
@@ -82,11 +60,8 @@ export function GifPanel({
   onSetOutputLongEdge,
   onEncode,
   onCancel,
-  onSaveGif,
   onClearRound
 }: GifPanelProps): React.JSX.Element {
-  const [saveDialogOpen, setSaveDialogOpen] = useState(false)
-  const [labelDraft, setLabelDraft] = useState('')
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
 
   const check = canOpenCompositor(state)
@@ -117,15 +92,6 @@ export function GifPanel({
     }
   }
 
-  const saveEntryAs = async (entry: GifHistoryEntry): Promise<void> => {
-    try {
-      const res = await getBridge().files.saveAs(state.id, entry.file.path, suggestedGifName(entry))
-      if (res.saved && res.path) toast('success', `已另存为：${res.path}`)
-    } catch (err) {
-      toast('error', `另存为失败：${ipcErrorMessage(err)}`)
-    }
-  }
-
   const saveAs = async (): Promise<void> => {
     if (!gif.file) return
     try {
@@ -134,21 +100,6 @@ export function GifPanel({
     } catch (err) {
       toast('error', `另存为失败：${ipcErrorMessage(err)}`)
     }
-  }
-
-  const openSaveDialog = (): void => {
-    setLabelDraft(currentSaved?.label ?? '')
-    setSaveDialogOpen(true)
-  }
-
-  const confirmSave = (): void => {
-    const res = onSaveGif(labelDraft)
-    if (res.error) {
-      toast('warning', res.error)
-      return
-    }
-    setSaveDialogOpen(false)
-    toast('success', currentSaved ? '已更新保存信息' : '已保存到本模板的历史记录')
   }
 
   const confirmClear = (): void => {
@@ -162,11 +113,11 @@ export function GifPanel({
   }
 
   return (
-    <div className="wb-card mt-4 p-4" data-testid="gif-panel">
+    <div className="wb-card p-4" data-testid="gif-panel">
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-1.5 text-sm font-semibold">
           <Film className="h-4 w-4 text-[var(--wb-primary)]" aria-hidden="true" />
-          GIF 合成
+          合成参数
         </div>
         <label htmlFor="gif-frame-duration" className="ml-2 text-xs text-[var(--wb-text-muted)]">
           帧间隔
@@ -317,20 +268,10 @@ export function GifPanel({
             </p>
             {stale && (
               <p className="mt-1 text-[11px] text-[var(--wb-text-faint)]">
-                下方预览为上一次合成的结果，点击「合成 GIF」可重新生成。
+                上方预览为上一次合成的结果，点击「合成 GIF」可重新生成。
               </p>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="primary"
-                icon={<BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />}
-                disabled={roundBusy || gifBusy}
-                onClick={openSaveDialog}
-                data-testid="save-gif-button"
-              >
-                {currentSaved ? '更新保存信息' : '保存 GIF'}
-              </Button>
               <Button
                 size="sm"
                 variant="secondary"
@@ -350,8 +291,8 @@ export function GifPanel({
               </Button>
             </div>
             <p className="mt-2 text-[11px] text-[var(--wb-text-faint)]">
-              「保存
-              GIF」会把当前动图记入本模板的历史记录，便于换下一个商品后回看与再次另存；「另存为…」直接存到自选文件夹。
+              合成完成后会自动进入第 4 步「历史记录」，在那里可以把 GIF
+              保存到历史记录、再次另存或删除历史。
             </p>
           </div>
         </div>
@@ -359,99 +300,10 @@ export function GifPanel({
         !gifBusy && (
           <p className="mt-3 text-xs text-[var(--wb-text-muted)]">
             点击「合成 GIF」后，会按模板 1→2→3 的顺序渲染 3 帧并编码为循环动图（256
-            色、无透明通道），保存到项目 exports 目录。
+            色、无透明通道），保存到模板文件夹的 exports 目录；完成后自动进入第 4 步「历史记录」。
           </p>
         )
       )}
-
-      {state.gifHistory.length > 0 && (
-        <div className="mt-4 border-t border-[var(--wb-border)] pt-3" data-testid="gif-history">
-          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-            <h4 className="flex items-center gap-1.5 text-xs font-semibold">
-              <History className="h-3.5 w-3.5 text-[var(--wb-text-muted)]" aria-hidden="true" />
-              历史记录
-              <span className="font-normal text-[var(--wb-text-muted)]">
-                （{state.gifHistory.length}）
-              </span>
-            </h4>
-            <span className="text-[11px] text-[var(--wb-text-faint)]">
-              已保存的商品 GIF 保留在模板里，清空本轮后仍可回看与再次另存
-            </span>
-          </div>
-          <ul className="flex flex-col gap-2" aria-label="已保存的 GIF 历史">
-            {state.gifHistory.map((entry) => (
-              <li
-                key={entry.id}
-                className="flex items-center gap-3 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface-2)]/60 p-2"
-                data-testid="gif-history-item"
-              >
-                <div className="h-16 w-16 shrink-0 overflow-hidden rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface-2)]">
-                  <img
-                    src={`${mediaUrl(state.id, entry.file.path)}?v=${encodeURIComponent(entry.file.id)}`}
-                    alt={entry.label || '历史 GIF'}
-                    className="h-full w-full object-cover"
-                    data-testid="gif-history-thumb"
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium" data-testid="gif-history-label">
-                    {entry.label || '未命名商品'}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-[var(--wb-text-muted)]">
-                    {entry.width}×{entry.height} · {entry.frameDurationMs / 1000} 秒/帧
-                    {entry.savedAt ? ` · ${formatSavedAt(entry.savedAt)}` : ''}
-                  </div>
-                </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void saveEntryAs(entry)}
-                  data-testid="gif-history-saveas"
-                >
-                  另存为…
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <Modal
-        open={saveDialogOpen}
-        onOpenChange={setSaveDialogOpen}
-        title={currentSaved ? '更新保存信息' : '保存 GIF'}
-        description="保存后会把当前 GIF 记入本模板的「历史记录」，清空本轮后仍可回看与再次另存。"
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setSaveDialogOpen(false)}>
-              取消
-            </Button>
-            <Button variant="primary" onClick={confirmSave} data-testid="confirm-save-gif-button">
-              保存
-            </Button>
-          </>
-        }
-      >
-        <Field
-          label="商品名称（可选）"
-          htmlFor="gif-history-label-input"
-          hint="用于在历史记录里区分不同商品的 GIF，例如：白色 L 码 / 黑色款"
-        >
-          <input
-            id="gif-history-label-input"
-            className="wb-input"
-            maxLength={80}
-            value={labelDraft}
-            placeholder="例如：白色 L 码"
-            autoFocus
-            onChange={(e) => setLabelDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') confirmSave()
-            }}
-            data-testid="gif-history-label-input"
-          />
-        </Field>
-      </Modal>
 
       <ConfirmDialog
         open={clearConfirmOpen}
