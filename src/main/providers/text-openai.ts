@@ -1,6 +1,6 @@
 import {
   parsePromptResponse,
-  type PromptDraftInput,
+  type PromptGenerationResult,
   type TextProviderConfig
 } from '@shared/contracts'
 import {
@@ -48,7 +48,7 @@ export function createOpenAiTextProvider(
     async generatePrompts(
       input: GeneratePromptsInput,
       signal: AbortSignal
-    ): Promise<PromptDraftInput[]> {
+    ): Promise<PromptGenerationResult> {
       const images = config.supportsImages ? input.productImages : []
       const userContent: string | ChatMessageContentPart[] =
         images.length > 0

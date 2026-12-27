@@ -5,10 +5,13 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent
 } from 'react'
-import { isValidMask, type TemplateMask } from '@shared/contracts'
+import { createDefaultTextMask, isValidMask, type TemplateMask } from '@shared/contracts'
 import { clampMask, createDefaultMasks, moveMaskBy, resizeMaskBy } from '@shared/geometry'
 
 export type DragMode = 'move' | 'resize'
+
+/** 蒙版编辑器内部统一按 4 块处理：0–2 为图片蒙版，3 为文字蒙版（推荐语区域）。 */
+export const TEXT_MASK_INDEX = 3
 
 export type DragState = {
   index: number
@@ -43,8 +46,25 @@ export function isMaskSetValid(masks: TemplateMask[]): boolean {
   return masks.length === 3 && masks.every((m) => isValidMask(m))
 }
 
+/** 初始化编辑器用的 4 块蒙版；非法/缺失的输入分别回退到默认图片蒙版与默认文字蒙版。 */
+export function createInitialMaskSet(
+  initialMasks?: TemplateMask[],
+  initialTextMask?: TemplateMask
+): TemplateMask[] {
+  const images =
+    initialMasks && initialMasks.length === 3 && initialMasks.every((m) => isValidMask(m))
+      ? initialMasks.map((m) => ({ ...m }))
+      : createDefaultMasks()
+  const text =
+    initialTextMask && isValidMask(initialTextMask)
+      ? { ...initialTextMask }
+      : createDefaultTextMask()
+  return [...images, text]
+}
+
 export type MaskEditorDraft = {
   masks: TemplateMask[]
+  textMask: TemplateMask
   selectedIndex: number
   dragging: boolean
   valid: boolean
@@ -62,14 +82,14 @@ export type MaskEditorDraft = {
   reset(): void
 }
 
-/** 蒙版编辑器的本地状态：3 个蒙版、当前选中、拖动/缩放与 Esc 取消。 */
-export function useMaskEditor(initialMasks?: TemplateMask[]): MaskEditorDraft {
-  const [masks, setMasks] = useState<TemplateMask[]>(() => {
-    if (initialMasks && initialMasks.length === 3 && initialMasks.every((m) => isValidMask(m))) {
-      return initialMasks.map((m) => ({ ...m }))
-    }
-    return createDefaultMasks()
-  })
+/** 蒙版编辑器的本地状态：3 个图片蒙版 + 1 个文字蒙版、当前选中、拖动/缩放与 Esc 取消。 */
+export function useMaskEditor(
+  initialMasks?: TemplateMask[],
+  initialTextMask?: TemplateMask
+): MaskEditorDraft {
+  const [allMasks, setAllMasks] = useState<TemplateMask[]>(() =>
+    createInitialMaskSet(initialMasks, initialTextMask)
+  )
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [dragging, setDragging] = useState(false)
   const dragRef = useRef<DragState | null>(null)
@@ -90,7 +110,7 @@ export function useMaskEditor(initialMasks?: TemplateMask[]): MaskEditorDraft {
         // 部分合成事件无真实 pointerId
       }
       setSelectedIndex(index)
-      setMasks((prev) => {
+      setAllMasks((prev) => {
         const startMask = prev[index]
         if (!startMask) return prev
         dragRef.current = {
@@ -111,7 +131,7 @@ export function useMaskEditor(initialMasks?: TemplateMask[]): MaskEditorDraft {
     const drag = dragRef.current
     if (!drag) return
     const next = dragMask(drag, { x: event.clientX, y: event.clientY })
-    setMasks((prev) => updateMaskAt(prev, drag.index, next))
+    setAllMasks((prev) => updateMaskAt(prev, drag.index, next))
   }, [])
 
   const endDrag = useCallback(() => {
@@ -124,7 +144,7 @@ export function useMaskEditor(initialMasks?: TemplateMask[]): MaskEditorDraft {
     if (!drag) return
     dragRef.current = null
     setDragging(false)
-    setMasks((prev) => updateMaskAt(prev, drag.index, drag.startMask))
+    setAllMasks((prev) => updateMaskAt(prev, drag.index, drag.startMask))
   }, [])
 
   // 拖动中按 Esc 取消当前拖动（捕获阶段拦截，避免同时关闭对话框）
@@ -143,7 +163,7 @@ export function useMaskEditor(initialMasks?: TemplateMask[]): MaskEditorDraft {
 
   const setRadius = useCallback(
     (radius: number) => {
-      setMasks((prev) => applyRadius(prev, selectedIndex, radius))
+      setAllMasks((prev) => applyRadius(prev, selectedIndex, radius))
     },
     [selectedIndex]
   )
@@ -151,14 +171,18 @@ export function useMaskEditor(initialMasks?: TemplateMask[]): MaskEditorDraft {
   const reset = useCallback(() => {
     dragRef.current = null
     setDragging(false)
-    setMasks(createDefaultMasks())
+    setAllMasks([...createDefaultMasks(), createDefaultTextMask()])
   }, [])
+
+  const masks = allMasks.slice(0, 3)
+  const textMask = allMasks[TEXT_MASK_INDEX] ?? createDefaultTextMask()
 
   return {
     masks,
+    textMask,
     selectedIndex,
     dragging,
-    valid: isMaskSetValid(masks),
+    valid: isMaskSetValid(masks) && isValidMask(textMask),
     setSelectedIndex,
     beginDrag,
     moveDrag,

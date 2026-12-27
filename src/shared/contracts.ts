@@ -12,6 +12,14 @@ export const TEMPLATE_ASPECT_ERROR = '3 张模板图的宽高比例需一致，�
 export const GIF_STALE_MESSAGE = '内容已变更，请重新合成'
 export const GIF_INTERRUPTED_MESSAGE = 'GIF 编码被中断，请重新合成'
 
+/** 推荐语约束：两行，每行 8–12 个字，共 16–24 个字（按非空白字符计数）。 */
+export const TAGLINE_LINES = 2
+export const TAGLINE_LINE_MIN_CHARS = 8
+export const TAGLINE_LINE_MAX_CHARS = 12
+export const TAGLINE_MIN_CHARS = 16
+export const TAGLINE_MAX_CHARS = 24
+export const TAGLINE_FORMAT_ERROR = '推荐语需分两行，每行 8–12 个字（共 16–24 个字）'
+
 export type GifFrameDurationMs = (typeof GIF_FRAME_DURATIONS_MS)[number]
 export type GifOutputLongEdge = (typeof GIF_OUTPUT_LONG_EDGES)[number]
 
@@ -46,6 +54,8 @@ export type TemplateSlot = {
   media?: MediaAsset
   masks: TemplateMask[]
   masksConfigured: boolean
+  /** 文字蒙版区域：推荐语渲染在这块圆角区域内（缺省时使用默认位置） */
+  textMask?: TemplateMask
   libraryEntryId?: string
 }
 
@@ -77,6 +87,9 @@ export type PromptDraft = {
 }
 
 export type PromptDraftInput = { scene: string; person: string; prompt: string }
+
+/** 文本模型一次调用的完整产出：1 条两行推荐语 + 3 份提示词。 */
+export type PromptGenerationResult = { tagline: string; prompts: PromptDraftInput[] }
 
 export type GifState = {
   status: 'idle' | 'encoding' | 'ready' | 'failed'
@@ -122,6 +135,8 @@ export type ProjectState = {
   templates: [TemplateSlot, TemplateSlot, TemplateSlot]
   prompts: PromptDraft[]
   promptRun: PromptRunState
+  /** 推荐语：两行文本（\n 分行），生成提示词时一并生成，可在第 1/3 步直接编辑；清空本轮时清空 */
+  tagline: string
   groups: [BuyerShowGroup, BuyerShowGroup, BuyerShowGroup]
   gif: GifState
   /** 已保存到模板下的商品 GIF 历史，最新在前；清空本轮后仍保留 */
@@ -235,6 +250,19 @@ export const gifOutputLongEdgeSchema = z.union([z.literal(1080), z.literal(1440)
 
 const DEFAULT_SLOT_TRANSFORM: SlotTransform = { offsetX: 0, offsetY: 0, scale: 1 }
 
+/** 默认文字蒙版：模板底部的一条圆角横幅（不遮挡默认的 3 个图片蒙版）。 */
+export const DEFAULT_TEXT_MASK: TemplateMask = {
+  x: 0.06,
+  y: 0.8,
+  width: 0.88,
+  height: 0.16,
+  radius: 0.25
+}
+
+export function createDefaultTextMask(): TemplateMask {
+  return { ...DEFAULT_TEXT_MASK }
+}
+
 export function defaultSlotTransforms(): [SlotTransform, SlotTransform, SlotTransform] {
   return [
     { ...DEFAULT_SLOT_TRANSFORM },
@@ -256,12 +284,13 @@ export function createDefaultProjectState(
     updatedAt: now,
     productRefs: [],
     templates: [
-      { index: 0, masks: [], masksConfigured: false },
-      { index: 1, masks: [], masksConfigured: false },
-      { index: 2, masks: [], masksConfigured: false }
+      { index: 0, masks: [], masksConfigured: false, textMask: createDefaultTextMask() },
+      { index: 1, masks: [], masksConfigured: false, textMask: createDefaultTextMask() },
+      { index: 2, masks: [], masksConfigured: false, textMask: createDefaultTextMask() }
     ],
     prompts: [],
     promptRun: { status: 'idle' },
+    tagline: '',
     groups: [
       { index: 0, status: 'idle', selected: [], transforms: defaultSlotTransforms() },
       { index: 1, status: 'idle', selected: [], transforms: defaultSlotTransforms() },
@@ -326,12 +355,27 @@ function normalizeTemplate(raw: unknown, index: 0 | 1 | 2): TemplateSlot {
   const slot: TemplateSlot = {
     index,
     masks: limited,
-    masksConfigured: configured
+    masksConfigured: configured,
+    textMask: normalizeTextMask(r.textMask)
   }
   if (media) slot.media = media
   const libraryEntryId = optString(r.libraryEntryId)
   if (libraryEntryId) slot.libraryEntryId = libraryEntryId
   return slot
+}
+
+function normalizeTextMask(raw: unknown): TemplateMask {
+  const parsed = parseOr(templateMaskSchema, raw)
+  if (parsed && isValidMask(parsed)) {
+    return {
+      x: parsed.x,
+      y: parsed.y,
+      width: parsed.width,
+      height: parsed.height,
+      radius: parsed.radius
+    }
+  }
+  return createDefaultTextMask()
 }
 
 function normalizeGroup(raw: unknown, index: 0 | 1 | 2): BuyerShowGroup {
@@ -499,11 +543,69 @@ export function normalizeProjectState(raw: unknown): ProjectState {
     templates: templates as [TemplateSlot, TemplateSlot, TemplateSlot],
     prompts,
     promptRun,
+    tagline: typeof r.tagline === 'string' ? r.tagline.slice(0, 200) : '',
     groups: groups as [BuyerShowGroup, BuyerShowGroup, BuyerShowGroup],
     gif: normalizeGif(r.gif),
     gifHistory: normalizeGifHistory(r.gifHistory),
     settings: normalizeSettings(r.settings)
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* 推荐语（两行短句）                                                     */
+/* ------------------------------------------------------------------ */
+
+/** 统计一行里的字数：忽略空白，按 Unicode 码点计数（中文标点也算一个字）。 */
+export function taglineCharCount(line: string): number {
+  return Array.from(String(line ?? '').replace(/\s+/g, '')).length
+}
+
+/** 把推荐语文本拆成非空行（trim 每一行，丢弃空行，支持 \r\n）。 */
+export function splitTaglineLines(text: string): string[] {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+}
+
+export type TaglineStats = {
+  lines: string[]
+  lineCounts: number[]
+  total: number
+  /** 恰好两行、每行 8–12 个字、共 16–24 个字 */
+  valid: boolean
+}
+
+export function taglineStats(text: string): TaglineStats {
+  const lines = splitTaglineLines(text)
+  const lineCounts = lines.map(taglineCharCount)
+  const total = lineCounts.reduce((a, b) => a + b, 0)
+  const valid =
+    lines.length === TAGLINE_LINES &&
+    total >= TAGLINE_MIN_CHARS &&
+    total <= TAGLINE_MAX_CHARS &&
+    lineCounts.every((c) => c >= TAGLINE_LINE_MIN_CHARS && c <= TAGLINE_LINE_MAX_CHARS)
+  return { lines, lineCounts, total, valid }
+}
+
+/**
+ * 规范化模型返回的推荐语：去掉空行；只有一行且总字数在 16–24 之间时在中间附近均分为两行。
+ * 结果不满足「两行、每行 8–12 字」时返回 null。
+ */
+export function normalizeTagline(raw: string): string | null {
+  if (typeof raw !== 'string') return null
+  const rawLines = splitTaglineLines(raw)
+  if (rawLines.length === 0 || rawLines.length > TAGLINE_LINES) return null
+  let lines = rawLines
+  if (rawLines.length === 1) {
+    const total = taglineCharCount(rawLines[0])
+    if (total < TAGLINE_MIN_CHARS || total > TAGLINE_MAX_CHARS) return null
+    const chars = Array.from(rawLines[0])
+    const cut = Math.ceil(chars.length / 2)
+    lines = [chars.slice(0, cut).join('').trim(), chars.slice(cut).join('').trim()]
+  }
+  const stats = taglineStats(lines.join('\n'))
+  return stats.valid ? lines.join('\n') : null
 }
 
 /* ------------------------------------------------------------------ */
@@ -533,6 +635,10 @@ const promptItemSchema = z.object({
 })
 
 const promptResponseSchema = z.object({
+  tagline: z
+    .string()
+    .nullish()
+    .transform((v) => (v ?? '').trim()),
   prompts: z.array(promptItemSchema).length(3, '必须恰好返回 3 份提示词')
 })
 
@@ -542,8 +648,11 @@ function stripCodeFence(text: string): string {
   return m ? m[1].trim() : text
 }
 
-/** 解析文本模型返回的提示词 JSON；失败抛出「提示词生成结果格式无效：…」。 */
-export function parsePromptResponse(raw: string): PromptDraftInput[] {
+/**
+ * 解析文本模型返回的 JSON：`{ tagline, prompts }`。
+ * 推荐语需能规范化为两行、每行 8–12 个字（共 16–24 个字）；失败抛出「提示词生成结果格式无效：…」。
+ */
+export function parsePromptResponse(raw: string): PromptGenerationResult {
   const trimmed = raw.trim()
   if (!trimmed) throw new Error('提示词生成结果格式无效：模型返回内容为空')
   const body = stripCodeFence(trimmed)
@@ -564,7 +673,18 @@ export function parsePromptResponse(raw: string): PromptDraftInput[] {
       .join('；')
     throw new Error(`提示词生成结果格式无效：${detail || '结构不符合要求'}`)
   }
-  return parsed.data.prompts.map((p) => ({ scene: p.scene, person: p.person, prompt: p.prompt }))
+  const tagline = normalizeTagline(parsed.data.tagline)
+  if (!tagline) {
+    throw new Error(`提示词生成结果格式无效：tagline: ${TAGLINE_FORMAT_ERROR}`)
+  }
+  return {
+    tagline,
+    prompts: parsed.data.prompts.map((p) => ({
+      scene: p.scene,
+      person: p.person,
+      prompt: p.prompt
+    }))
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -736,6 +856,7 @@ export function clearRoundState(
     productRefs: [],
     prompts: [],
     promptRun: { status: 'idle' },
+    tagline: '',
     groups: base.groups,
     gif: {
       status: 'idle',

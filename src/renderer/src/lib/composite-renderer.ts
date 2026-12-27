@@ -1,7 +1,15 @@
-import type { SlotTransform, TemplateMask } from '@shared/contracts'
+import { splitTaglineLines, type SlotTransform, type TemplateMask } from '@shared/contracts'
 import { maskPixelRect, slotDrawRect } from '@shared/geometry'
 
 export type Size = { width: number; height: number }
+
+/** 文字蒙版横幅的底色（半透明深色，保证任意模板上都可读） */
+export const TAGLINE_BANNER_FILL = 'rgba(17, 24, 39, 0.62)'
+const TAGLINE_FONT_FAMILY =
+  '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif'
+const TAGLINE_LINE_HEIGHT_RATIO = 1.22
+const TAGLINE_PAD_X_RATIO = 0.07
+const TAGLINE_PAD_Y_RATIO = 0.12
 
 export type CompositeDrawInput = {
   templateImage: CanvasImageSource
@@ -12,6 +20,10 @@ export type CompositeDrawInput = {
   masks: TemplateMask[]
   slotImages: Array<CanvasImageSource | null | undefined>
   slotTransforms: SlotTransform[]
+  /** 文字蒙版区域：推荐语渲染在这块圆角横幅内（缺省时不绘制文字） */
+  textMask?: TemplateMask
+  /** 推荐语（两行，\n 分行）；为空时不绘制横幅 */
+  tagline?: string
   /** 预览时叠加蒙版虚线与槽位编号（导出时关闭） */
   showGuides?: boolean
   selectedSlot?: number
@@ -24,6 +36,8 @@ export type CompositeFrameInput = {
   masks: TemplateMask[]
   slotImages: CanvasImageSource[]
   slotTransforms: SlotTransform[]
+  textMask?: TemplateMask
+  tagline?: string
 }
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
@@ -63,8 +77,93 @@ function roundRectPath(ctx: Ctx2D, x: number, y: number, w: number, h: number, r
   ctx.closePath()
 }
 
+/** 估算文字宽度（单位：em）：中日韩字符按 1em，其余按 0.56em。 */
+function lineUnits(line: string): number {
+  let units = 0
+  for (const ch of Array.from(line)) {
+    const cp = ch.codePointAt(0) ?? 0
+    units += cp >= 0x2e80 ? 1 : 0.56
+  }
+  return units
+}
+
+export type TaglineLayout = {
+  x: number
+  y: number
+  w: number
+  h: number
+  r: number
+  lines: string[]
+  fontSize: number
+  lineHeight: number
+  centerX: number
+  /** 第一行文字的垂直中心（后续各行依次加 lineHeight） */
+  firstLineY: number
+}
+
 /**
- * 合成渲染：模板底图 + 按 3 个圆角蒙版裁剪并 cover-fit 绘制槽位图片。
+ * 计算推荐语在文字蒙版内的排版：横幅矩形随输出尺寸缩放，字号按「最宽一行不超宽、所有行不超高」
+ * 自动收缩（不测量字体度量，按字符宽度估算，预览与导出一致）。空行或无有效区域时返回 null。
+ */
+export function layoutTagline(
+  mask: TemplateMask,
+  lines: string[],
+  outW: number,
+  outH: number
+): TaglineLayout | null {
+  if (!(outW > 0) || !(outH > 0) || !mask) return null
+  const clean = lines.map((l) => l.trim()).filter((l) => l.length > 0)
+  if (clean.length === 0) return null
+  const w = mask.width * outW
+  const h = mask.height * outH
+  if (!(w > 0) || !(h > 0)) return null
+  const padX = Math.max(4, w * TAGLINE_PAD_X_RATIO)
+  const padY = Math.max(3, h * TAGLINE_PAD_Y_RATIO)
+  const innerW = w - padX * 2
+  const innerH = h - padY * 2
+  if (!(innerW > 0) || !(innerH > 0)) return null
+
+  const maxUnits = Math.max(...clean.map(lineUnits), 1)
+  const byWidth = innerW / maxUnits
+  const byHeight = innerH / (clean.length * TAGLINE_LINE_HEIGHT_RATIO)
+  const fontSize = Math.max(1, Math.floor(Math.min(byWidth, byHeight)))
+  const lineHeight = fontSize * TAGLINE_LINE_HEIGHT_RATIO
+  const x = mask.x * outW
+  const y = mask.y * outH
+  const centerY = y + h / 2
+  return {
+    x,
+    y,
+    w,
+    h,
+    r: mask.radius * Math.min(w, h),
+    lines: clean,
+    fontSize,
+    lineHeight,
+    centerX: x + w / 2,
+    firstLineY: centerY - ((clean.length - 1) * lineHeight) / 2
+  }
+}
+
+function drawTaglineBanner(ctx: Ctx2D, layout: TaglineLayout): void {
+  ctx.save()
+  ctx.beginPath()
+  roundRectPath(ctx, layout.x, layout.y, layout.w, layout.h, layout.r)
+  ctx.fillStyle = TAGLINE_BANNER_FILL
+  ctx.fill()
+  ctx.clip()
+  ctx.font = `700 ${layout.fontSize}px ${TAGLINE_FONT_FAMILY}`
+  ctx.fillStyle = '#ffffff'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  for (let i = 0; i < layout.lines.length; i++) {
+    ctx.fillText(layout.lines[i], layout.centerX, layout.firstLineY + i * layout.lineHeight)
+  }
+  ctx.restore()
+}
+
+/**
+ * 合成渲染：模板底图 + 按 3 个圆角蒙版裁剪并 cover-fit 绘制槽位图片 + 文字蒙版内的两行推荐语。
  * 预览与导出帧共用同一函数，保证所见即所得；showGuides 仅用于预览。
  */
 export function drawComposite(ctx: Ctx2D, input: CompositeDrawInput): void {
@@ -109,6 +208,12 @@ export function drawComposite(ctx: Ctx2D, input: CompositeDrawInput): void {
     ctx.restore()
   }
 
+  const taglineLines = splitTaglineLines(input.tagline ?? '')
+  if (input.textMask && taglineLines.length > 0) {
+    const layout = layoutTagline(input.textMask, taglineLines, outW, outH)
+    if (layout) drawTaglineBanner(ctx, layout)
+  }
+
   if (input.showGuides) {
     for (const p of placed) {
       const selected = input.selectedSlot === p.index
@@ -133,6 +238,31 @@ export function drawComposite(ctx: Ctx2D, input: CompositeDrawInput): void {
       ctx.textBaseline = 'middle'
       ctx.fillText(String(p.index + 1), cx, cy + 0.5)
       ctx.restore()
+    }
+
+    // 还没有推荐语时，用虚线框标出文字蒙版区域，便于配置与预览
+    if (input.textMask && taglineLines.length === 0) {
+      const tm = input.textMask
+      const x = tm.x * outW
+      const y = tm.y * outH
+      const w = tm.width * outW
+      const h = tm.height * outH
+      if (w > 0 && h > 0) {
+        ctx.save()
+        ctx.beginPath()
+        roundRectPath(ctx, x, y, w, h, tm.radius * Math.min(w, h))
+        ctx.setLineDash([8, 6])
+        ctx.lineWidth = 2
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)'
+        ctx.stroke()
+        ctx.setLineDash([])
+        ctx.fillStyle = 'rgba(255,255,255,0.92)'
+        ctx.font = `600 ${Math.max(10, Math.round(Math.min(w / 6, h * 0.42)))}px ${TAGLINE_FONT_FAMILY}`
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText('推荐语', x + w / 2, y + h / 2)
+        ctx.restore()
+      }
     }
   }
 }

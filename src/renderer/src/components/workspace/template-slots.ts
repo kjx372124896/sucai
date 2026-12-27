@@ -11,7 +11,8 @@ export function needsReplaceConfirm(slot: TemplateSlot): boolean {
 /**
  * 计算上传/替换模板后的槽位状态：
  * - 模板库命中且蒙版合法 → 自动填入 3 个蒙版并标记已配置、记录 libraryEntryId；
- * - 否则清空蒙版，等待用户进入蒙版编辑器配置。
+ *   命中且文字蒙版合法时一并复用文字蒙版；
+ * - 否则清空蒙版，等待用户进入蒙版编辑器配置（文字蒙版使用默认位置）。
  */
 export function applyTemplateUpload(
   _previousSlot: TemplateSlot,
@@ -26,6 +27,9 @@ export function applyTemplateUpload(
     masksConfigured: false
   }
   if (libraryHit) next.libraryEntryId = libraryHit.id
+  if (libraryHit && libraryHit.textMask && isValidMask(libraryHit.textMask)) {
+    next.textMask = { ...libraryHit.textMask }
+  }
   if (
     libraryHit &&
     Array.isArray(libraryHit.masks) &&

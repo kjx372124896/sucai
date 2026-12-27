@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { RotateCcw } from 'lucide-react'
-import type { TemplateMask, TemplateSlot } from '@shared/contracts'
-import { useMaskEditor, type DragMode } from '../../hooks/use-mask-editor'
+import { splitTaglineLines, type TemplateMask, type TemplateSlot } from '@shared/contracts'
+import { TEXT_MASK_INDEX, useMaskEditor, type DragMode } from '../../hooks/use-mask-editor'
 import { mediaUrl } from '../../lib/media'
 import { cn } from '../../lib/cn'
 import { Button } from '../ui/Button'
@@ -10,18 +10,24 @@ import { Modal } from '../ui/Modal'
 export type MaskEditorProps = {
   template: TemplateSlot
   projectId: string
-  onSave: (masks: TemplateMask[]) => void | Promise<void>
+  /** 当前推荐语（用于在文字蒙版框内预览两行文字） */
+  tagline: string
+  onSave: (masks: TemplateMask[], textMask: TemplateMask) => void | Promise<void>
   onCancel: () => void
 }
 
-/** 模板蒙版编辑器：在模板图上拖动/缩放 3 个圆角矩形区域并保存。 */
+/**
+ * 模板蒙版编辑器：在模板图上拖动/缩放 3 个图片蒙版，外加 1 块文字蒙版（推荐语区域）。
+ * 图片蒙版按槽位 1→3 依次嵌入买家秀图片；文字蒙版决定推荐语两行文字的渲染区域。
+ */
 export function MaskEditor({
   template,
   projectId,
+  tagline,
   onSave,
   onCancel
 }: MaskEditorProps): React.JSX.Element | null {
-  const editor = useMaskEditor(template.masks)
+  const editor = useMaskEditor(template.masks, template.textMask)
   const containerRef = useRef<HTMLDivElement>(null)
   const [imageSize, setImageSize] = useState({ width: 1, height: 1 })
 
@@ -44,7 +50,14 @@ export function MaskEditor({
 
   if (!template.media) return null
   const index = template.index
-  const selectedMask = editor.masks[editor.selectedIndex]
+  const textMask = editor.textMask
+  const textSelected = editor.selectedIndex === TEXT_MASK_INDEX
+  const selectedMask = textSelected
+    ? textMask
+    : (editor.masks[editor.selectedIndex] ?? editor.masks[0])
+  const taglineLines = splitTaglineLines(tagline)
+  const textRadiusPx =
+    textMask.radius * Math.min(textMask.width * imageSize.width, textMask.height * imageSize.height)
 
   const handlePointerDown =
     (i: number, mode: DragMode) =>
@@ -62,12 +75,12 @@ export function MaskEditor({
         if (!open) onCancel()
       }}
       title={`配置模板 ${index + 1} 蒙版`}
-      description="拖动矩形框移动位置，拖右下角手柄缩放；3 个圆角区域将按槽位 1→3 依次嵌入买家秀图片。"
+      description="拖动矩形框移动位置，拖右下角手柄缩放；3 个编号圆角区域将按槽位 1→3 依次嵌入买家秀图片，「文」标记的文字蒙版区域用于显示推荐语。"
       size="xl"
       footer={
         <>
           <span className="mr-auto text-xs text-[var(--wb-text-muted)]">
-            {editor.valid ? '3 个蒙版均有效，可保存' : '蒙版不合法，请调整后再保存'}
+            {editor.valid ? '3 个图片蒙版与文字蒙版均有效，可保存' : '蒙版不合法，请调整后再保存'}
           </span>
           <Button variant="ghost" onClick={onCancel}>
             取消
@@ -75,7 +88,7 @@ export function MaskEditor({
           <Button
             variant="primary"
             disabled={!editor.valid}
-            onClick={() => void onSave(editor.masks)}
+            onClick={() => void onSave(editor.masks, editor.textMask)}
           >
             保存蒙版
           </Button>
@@ -159,12 +172,76 @@ export function MaskEditor({
                 </div>
               )
             })}
+
+            {/* 文字蒙版：推荐语显示区域（始终位于最上层，便于单独选中调整） */}
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label={`文字蒙版${textSelected ? '（已选中）' : ''}`}
+              aria-pressed={textSelected}
+              data-testid="text-mask-box"
+              onPointerDown={handlePointerDown(TEXT_MASK_INDEX, 'move')}
+              onPointerMove={editor.moveDrag}
+              onPointerUp={editor.endDrag}
+              onPointerCancel={editor.cancelDrag}
+              onFocus={() => editor.setSelectedIndex(TEXT_MASK_INDEX)}
+              className={cn(
+                'absolute z-20 flex items-center justify-center overflow-hidden border-2 outline-none',
+                textSelected
+                  ? 'cursor-move border-[var(--wb-guide)] bg-[var(--wb-guide)]/15'
+                  : 'cursor-pointer border-dashed border-[var(--wb-guide)]/90 bg-black/15 hover:bg-black/25'
+              )}
+              style={{
+                left: `${textMask.x * 100}%`,
+                top: `${textMask.y * 100}%`,
+                width: `${textMask.width * 100}%`,
+                height: `${textMask.height * 100}%`,
+                borderRadius: `${textRadiusPx}px`
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute left-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold shadow',
+                  textSelected ? 'bg-[var(--wb-guide)] text-black' : 'bg-white text-neutral-800'
+                )}
+              >
+                文
+              </span>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none whitespace-pre-line px-2 text-center text-[11px] font-semibold leading-snug text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]"
+              >
+                {taglineLines.length > 0 ? taglineLines.slice(0, 2).join('\n') : '推荐语'}
+              </span>
+              <span
+                role="slider"
+                aria-label="调整文字蒙版大小"
+                aria-valuemin={3}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(textMask.width * 100)}
+                tabIndex={-1}
+                data-testid="text-mask-handle"
+                onPointerDown={(e) => {
+                  e.stopPropagation()
+                  handlePointerDown(TEXT_MASK_INDEX, 'resize')(e)
+                }}
+                onPointerMove={editor.moveDrag}
+                onPointerUp={editor.endDrag}
+                onPointerCancel={editor.cancelDrag}
+                className={cn(
+                  'absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize rounded-[4px] border-2 border-black/50 bg-white shadow',
+                  !textSelected && 'opacity-80'
+                )}
+              />
+            </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs font-medium text-[var(--wb-text-muted)]">
-            当前选中：蒙版 {editor.selectedIndex + 1}
+            当前选中：
+            {textSelected ? '文字蒙版' : `蒙版 ${editor.selectedIndex + 1}`}
           </span>
           <div className="flex flex-1 items-center gap-2">
             <label
@@ -200,7 +277,7 @@ export function MaskEditor({
 
         <p className="text-[11px] leading-relaxed text-[var(--wb-text-faint)]">
           提示：拖动蒙版框移动，拖右下角手柄调整大小（最小 3%，不超出模板边界）；拖动过程中按 Esc
-          可取消本次拖动。
+          可取消本次拖动。文字蒙版内会居中渲染两行推荐语（深色圆角底 + 白字），留空推荐语则不显示。
         </p>
       </div>
     </Modal>

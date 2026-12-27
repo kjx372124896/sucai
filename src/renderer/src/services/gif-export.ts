@@ -1,5 +1,6 @@
 import {
   canOpenCompositor,
+  createDefaultTextMask,
   type GifFrameDurationMs,
   type MediaAsset,
   type ProjectState
@@ -176,7 +177,9 @@ export async function buildGifFramesFromState(
         outputSize: { width: canvasSize.width, height: canvasSize.height },
         masks: state.templates[i].masks,
         slotImages,
-        slotTransforms: group.transforms
+        slotTransforms: group.transforms,
+        textMask: state.templates[i].textMask ?? createDefaultTextMask(),
+        tagline: state.tagline
       })
       frames.push(blob)
     }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { TemplateMask } from '@shared/contracts'
+import { createDefaultTextMask, type TemplateMask } from '@shared/contracts'
 import { createDefaultMasks } from '@shared/geometry'
 import {
   applyRadius,
+  createInitialMaskSet,
   dragMask,
   isMaskSetValid,
   updateMaskAt,
@@ -100,5 +101,24 @@ describe('reset & validity', () => {
     const bad = createDefaultMasks()
     bad[2] = { ...bad[2], radius: 0.9 }
     expect(isMaskSetValid(bad)).toBe(false)
+  })
+
+  it('createInitialMaskSet builds 3 image masks + a text mask, falling back to defaults', () => {
+    const defaults = createInitialMaskSet(undefined, undefined)
+    expect(defaults).toHaveLength(4)
+    expect(defaults.slice(0, 3)).toEqual(createDefaultMasks())
+    expect(defaults[3]).toEqual(createDefaultTextMask())
+
+    const customText = { x: 0.1, y: 0.7, width: 0.8, height: 0.2, radius: 0.3 }
+    const custom = createInitialMaskSet(createDefaultMasks(), customText)
+    expect(custom[3]).toEqual(customText)
+    expect(custom[3]).not.toBe(customText)
+    // 非法文字蒙版 / 非法图片蒙版分别回退各自默认值
+    const mixed = createInitialMaskSet(createDefaultMasks().slice(0, 2), {
+      ...customText,
+      width: 2
+    })
+    expect(mixed.slice(0, 3)).toEqual(createDefaultMasks())
+    expect(mixed[3]).toEqual(createDefaultTextMask())
   })
 })

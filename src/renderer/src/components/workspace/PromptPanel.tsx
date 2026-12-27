@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Sparkles, Square, Wand2 } from 'lucide-react'
+import { Sparkles, Square, Type, Wand2 } from 'lucide-react'
 import type { ProjectState, PromptDraft } from '@shared/contracts'
 import { resolveProviderId } from '../../lib/provider-resolution'
 import {
@@ -9,6 +9,7 @@ import {
 } from '../../stores/settings-store'
 import { Button } from '../ui/Button'
 import { Field, InlineError, SectionHeading } from '../ui/Field'
+import { TaglineEditor } from './TaglineEditor'
 
 const MAX_PROMPT_LENGTH = 4000
 
@@ -24,6 +25,8 @@ export type PromptPanelProps = {
     index: number,
     patch: Partial<Pick<PromptDraft, 'scene' | 'person' | 'text'>>
   ) => void
+  /** 直接编辑推荐语（两行，\n 分行） */
+  onTaglineChange: (value: string) => void
 }
 
 export function PromptPanel({
@@ -34,7 +37,8 @@ export function PromptPanel({
   onExtraInstructionChange,
   onGeneratePrompts,
   onCancelPrompts,
-  onPromptChange
+  onPromptChange,
+  onTaglineChange
 }: PromptPanelProps): React.JSX.Element {
   const settings = useSettingsStore((s) => s.settings)
   const textProviders = useMemo(
@@ -64,7 +68,7 @@ export function PromptPanel({
       <SectionHeading
         step="1"
         title="提示词"
-        description="用文本模型一次生成 3 份场景与人物互不相同的四宫格买家秀提示词，可逐份编辑。"
+        description="用文本模型一次生成 3 份场景与人物互不相同的四宫格买家秀提示词，同时生成 1 条两行推荐语，均可直接编辑。"
         actions={
           generating ? (
             <Button
@@ -162,9 +166,29 @@ export function PromptPanel({
               className="h-3.5 w-3.5 animate-pulse text-[var(--wb-primary)]"
               aria-hidden="true"
             />
-            正在生成 3 份提示词，通常需要十几秒…
+            正在生成 3 份提示词与推荐语，通常需要十几秒…
           </p>
         )}
+      </div>
+
+      <div className="wb-card mt-3 p-3.5" data-testid="tagline-card">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--wb-primary-soft)] text-[var(--wb-primary)]">
+            <Type className="h-3 w-3" aria-hidden="true" />
+          </span>
+          <label htmlFor="prompt-tagline" className="text-sm font-medium">
+            推荐语
+          </label>
+          <span className="ml-auto text-[11px] text-[var(--wb-text-faint)]">
+            生成提示词时一并生成 · 两行 · 每行 8–12 字 · 共 16–24 字；会显示在 GIF 的文字蒙版区域
+          </span>
+        </div>
+        <TaglineEditor
+          id="prompt-tagline"
+          value={state.tagline}
+          onChange={onTaglineChange}
+          disabled={disabled || generating}
+        />
       </div>
 
       <div className="mt-3 flex flex-col gap-3">

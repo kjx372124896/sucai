@@ -139,9 +139,14 @@ export function registerIpc(ctx: IpcContext): void {
   )
 
   handle<
-    { projectId: string; assetPath: string; masks: Parameters<TemplateLibrary['saveMasks']>[1] },
+    {
+      projectId: string
+      assetPath: string
+      masks: Parameters<TemplateLibrary['saveMasks']>[1]
+      textMask?: Parameters<TemplateLibrary['saveMasks']>[2]
+    },
     unknown
-  >(IPC.templatesUpsert, async ({ projectId, assetPath, masks }) => {
+  >(IPC.templatesUpsert, async ({ projectId, assetPath, masks, textMask }) => {
     const project = await ctx.projectStore.open(projectId)
     const slot = project.templates.find((t) => t.media?.path === assetPath)
     if (!slot || !slot.media) throw new Error('项目中没有找到该模板图')
@@ -157,7 +162,7 @@ export function registerIpc(ctx: IpcContext): void {
       width: slot.media.width,
       height: slot.media.height
     })
-    await ctx.templateLibrary.saveMasks(entry.hash, masks)
+    await ctx.templateLibrary.saveMasks(entry.hash, masks, textMask)
     return (await ctx.templateLibrary.findByHash(entry.hash)) ?? entry
   })
 

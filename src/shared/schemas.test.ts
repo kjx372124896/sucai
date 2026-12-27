@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { isSquareSize, promptJsonSchema, zodSchemas } from './schemas'
+import {
+  PROMPT_SYSTEM_INSTRUCTION,
+  buildPromptUserText,
+  isSquareSize,
+  promptJsonSchema,
+  zodSchemas
+} from './schemas'
 
 const textProvider = {
   kind: 'text',
@@ -103,7 +109,11 @@ describe('zodSchemas.validMasks', () => {
 })
 
 describe('promptJsonSchema', () => {
-  it('describes exactly 3 prompts with scene/person/prompt', () => {
+  it('describes a two-line tagline plus exactly 3 prompts with scene/person/prompt', () => {
+    expect(promptJsonSchema.required).toEqual(['tagline', 'prompts'])
+    expect(promptJsonSchema.properties.tagline.type).toBe('string')
+    expect(promptJsonSchema.properties.tagline.description).toMatch(/两行/)
+    expect(promptJsonSchema.properties.tagline.description).toMatch(/8–12/)
     expect(promptJsonSchema.properties.prompts.minItems).toBe(3)
     expect(promptJsonSchema.properties.prompts.maxItems).toBe(3)
     expect(promptJsonSchema.properties.prompts.items.required).toEqual([
@@ -111,5 +121,33 @@ describe('promptJsonSchema', () => {
       'person',
       'prompt'
     ])
+  })
+})
+
+describe('prompt instructions', () => {
+  it('asks the text model for a 16-24 char tagline in two lines of 8-12 chars', () => {
+    expect(PROMPT_SYSTEM_INSTRUCTION).toContain('tagline')
+    expect(PROMPT_SYSTEM_INSTRUCTION).toContain('推荐语')
+    expect(PROMPT_SYSTEM_INSTRUCTION).toMatch(/两行/)
+    expect(PROMPT_SYSTEM_INSTRUCTION).toMatch(/8–12/)
+    expect(PROMPT_SYSTEM_INSTRUCTION).toMatch(/16–24/)
+    const example = PROMPT_SYSTEM_INSTRUCTION.slice(
+      PROMPT_SYSTEM_INSTRUCTION.lastIndexOf('{"tagline"')
+    )
+    const parsed = JSON.parse(example.trim()) as { tagline: string; prompts: unknown[] }
+    const lines = parsed.tagline.split('\n')
+    expect(lines).toHaveLength(2)
+    for (const line of lines) {
+      expect(Array.from(line).length).toBeGreaterThanOrEqual(8)
+      expect(Array.from(line).length).toBeLessThanOrEqual(12)
+    }
+    expect(parsed.prompts).toHaveLength(3)
+  })
+
+  it('mentions the tagline in the user message', () => {
+    const text = buildPromptUserText({ imageCount: 1, imageNames: ['a.png'] })
+    expect(text).toContain('推荐语')
+    expect(text).toMatch(/8–12/)
+    expect(text).toMatch(/16–24/)
   })
 })

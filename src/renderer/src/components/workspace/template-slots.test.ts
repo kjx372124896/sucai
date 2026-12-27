@@ -94,4 +94,17 @@ describe('template slot replacement rules', () => {
     expect(next.libraryEntryId).toBe('lib-1')
     expect(shouldAutoOpenMaskEditor(next)).toBe(true)
   })
+
+  it('restores the text mask from a library hit when valid and ignores invalid ones', () => {
+    const imported = { asset: asset('new'), sha256: 'hash-new' }
+    const textMask = { x: 0.1, y: 0.7, width: 0.8, height: 0.2, radius: 0.3 }
+    const hit = libraryEntry({ textMask: { ...textMask } })
+    const next = applyTemplateUpload(emptySlot, 0, imported, hit)
+    expect(next.textMask).toEqual(textMask)
+    expect(next.textMask).not.toBe(hit.textMask)
+
+    const badHit = libraryEntry({ textMask: { ...textMask, width: 2 } })
+    expect(applyTemplateUpload(emptySlot, 0, imported, badHit).textMask).toBeUndefined()
+    expect(applyTemplateUpload(emptySlot, 0, imported, null).textMask).toBeUndefined()
+  })
 })

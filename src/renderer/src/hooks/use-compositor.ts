@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
-import type {
-  MediaAsset,
-  ProjectState,
-  SlotTransform,
-  TemplateMask,
-  TemplateSlot
+import {
+  createDefaultTextMask,
+  type MediaAsset,
+  type ProjectState,
+  type SlotTransform,
+  type TemplateMask,
+  type TemplateSlot
 } from '@shared/contracts'
 import { clampSlotTransform, maskPixelRect } from '@shared/geometry'
-import { drawComposite, loadImageBitmap, sourceSize, type Size } from '../lib/composite-renderer'
+import {
+  drawComposite,
+  layoutTagline,
+  loadImageBitmap,
+  sourceSize,
+  type Size
+} from '../lib/composite-renderer'
 
-export { drawComposite, loadImageBitmap, sourceSize }
+export { drawComposite, layoutTagline, loadImageBitmap, sourceSize }
 export type { Size }
 
 export function clampZoom(scale: number): number {
@@ -75,6 +82,8 @@ export type CompositeTabResolution =
       groupIndex: 0 | 1 | 2
       template: TemplateSlot
       masks: TemplateMask[]
+      /** 文字蒙版区域（模板未保存过时使用默认位置） */
+      textMask: TemplateMask
       slotImages: MediaAsset[]
       transforms: [SlotTransform, SlotTransform, SlotTransform]
       templateSize: Size
@@ -110,6 +119,7 @@ export function resolveCompositeTab(
     groupIndex: tabIndex,
     template,
     masks: template.masks,
+    textMask: template.textMask ?? createDefaultTextMask(),
     slotImages,
     transforms: group.transforms,
     templateSize: { width: template.media.width, height: template.media.height }

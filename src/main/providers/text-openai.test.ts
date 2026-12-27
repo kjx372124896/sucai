@@ -7,7 +7,10 @@ import { ProviderError } from './types'
 
 const API_KEY = 'sk-text-secret-abcdef123456789'
 
+const validTagline = '原木风客厅实拍图\n这款沙发坐着太舒服'
+
 const validPrompts = {
+  tagline: validTagline,
   prompts: [
     { scene: '客厅', person: '年轻女性', prompt: '提示词一' },
     { scene: '卧室', person: '中年男性', prompt: '提示词二' },
@@ -54,8 +57,9 @@ describe('openai-chat text provider', () => {
   it('posts to /chat/completions with model, response_format and system+user messages', async () => {
     const provider = createOpenAiTextProvider(config(), API_KEY)
     const out = await provider.generatePrompts(input, new AbortController().signal)
-    expect(out).toHaveLength(3)
-    expect(out[0].prompt).toBe('提示词一')
+    expect(out.prompts).toHaveLength(3)
+    expect(out.prompts[0].prompt).toBe('提示词一')
+    expect(out.tagline).toBe(validTagline)
 
     expect(server.requests).toHaveLength(1)
     const req = server.requests[0]
@@ -110,7 +114,25 @@ describe('openai-chat text provider', () => {
     })
     const provider = createOpenAiTextProvider(config(), API_KEY)
     const out = await provider.generatePrompts(input, new AbortController().signal)
-    expect(out.map((p) => p.prompt)).toEqual(['提示词一', '提示词二', '提示词三'])
+    expect(out.prompts.map((p) => p.prompt)).toEqual(['提示词一', '提示词二', '提示词三'])
+    expect(out.tagline).toBe(validTagline)
+  })
+
+  it('maps a missing or malformed tagline to invalid_response', async () => {
+    for (const tagline of [undefined, '太短了', '第一行八个字呀呀\n第二行八个字呀呀\n第三行']) {
+      server.setHandler((_req, res) => {
+        const payload = { prompts: validPrompts.prompts }
+        if (tagline !== undefined) Object.assign(payload, { tagline })
+        sendJson(res, 200, { choices: [{ message: { content: JSON.stringify(payload) } }] })
+      })
+      const provider = createOpenAiTextProvider(config(), API_KEY)
+      const err = await provider
+        .generatePrompts(input, new AbortController().signal)
+        .catch((e) => e)
+      expect(err).toBeInstanceOf(ProviderError)
+      expect(err.code).toBe('invalid_response')
+      expect(err.message).toContain('提示词生成结果格式无效')
+    }
   })
 
   it('maps HTTP 401/403 to auth without leaking the API key', async () => {

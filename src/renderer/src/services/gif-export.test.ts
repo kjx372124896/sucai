@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createDefaultProjectState,
+  createDefaultTextMask,
   TEMPLATE_ASPECT_ERROR,
   type MediaAsset,
   type ProjectState
@@ -207,12 +208,17 @@ describe('buildGifFramesFromState', () => {
       [1500, 750]
     ])
     state.gif = { ...state.gif, outputLongEdge: 1440 }
+    state.tagline = '原木风客厅实拍图\n这款沙发坐着太舒服'
+    const customTextMask = { x: 0.1, y: 0.05, width: 0.8, height: 0.18, radius: 0.3 }
+    state.templates[1] = { ...state.templates[1], textMask: customTextMask }
     const loaded: Array<{ url: string; closed: boolean }> = []
     const rendered: Array<{
       template: unknown
       slotCount: number
       output: { width: number; height: number }
       masks: number
+      tagline?: string
+      textMask?: { x: number; y: number; width: number; height: number; radius: number }
     }> = []
 
     const result = await buildGifFramesFromState(
@@ -238,7 +244,9 @@ describe('buildGifFramesFromState', () => {
             template: frame.templateImage,
             slotCount: frame.slotImages.length,
             output: frame.outputSize,
-            masks: frame.masks.length
+            masks: frame.masks.length,
+            tagline: frame.tagline,
+            textMask: frame.textMask
           })
           return new Blob([`frame-${rendered.length}`], { type: 'image/png' })
         }
@@ -253,7 +261,12 @@ describe('buildGifFramesFromState', () => {
       expect(r.slotCount).toBe(3)
       expect(r.output).toEqual({ width: 1440, height: 720 })
       expect(r.masks).toBe(3)
+      expect(r.tagline).toBe('原木风客厅实拍图\n这款沙发坐着太舒服')
     }
+    // 每帧使用各自模板的文字蒙版；未保存过文字蒙版的模板使用默认位置
+    expect(rendered[1].textMask).toEqual(customTextMask)
+    expect(rendered[0].textMask).toEqual(createDefaultTextMask())
+    expect(rendered[2].textMask).toEqual(createDefaultTextMask())
     // 每帧的模板底图是对应模板的位图
     expect(rendered.map((r) => (r.template as { url: string }).url)).toEqual([
       'media://p1/assets/tpl0.png',

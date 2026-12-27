@@ -13,6 +13,7 @@ export type TemplateLibraryEntry = {
   width: number
   height: number
   masks: TemplateMask[]
+  textMask?: TemplateMask
   updatedAt: string
 }
 
@@ -28,7 +29,7 @@ export type UpsertTemplateInput = {
 export type TemplateLibrary = {
   findByHash(hash: string): Promise<TemplateLibraryEntry | null>
   upsertFromImage(input: UpsertTemplateInput): Promise<TemplateLibraryEntry>
-  saveMasks(hash: string, masks: TemplateMask[]): Promise<void>
+  saveMasks(hash: string, masks: TemplateMask[], textMask?: TemplateMask): Promise<void>
   list(): Promise<TemplateLibraryEntry[]>
   remove(id: string): Promise<void>
   imagePath(entry: TemplateLibraryEntry): string
@@ -39,7 +40,17 @@ type TemplateIndex = { entries: TemplateLibraryEntry[] }
 const ALLOWED_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp'])
 
 function cloneEntry(entry: TemplateLibraryEntry): TemplateLibraryEntry {
-  return { ...entry, masks: entry.masks.map((m) => ({ ...m })) }
+  const clone: TemplateLibraryEntry = { ...entry, masks: entry.masks.map((m) => ({ ...m })) }
+  if (entry.textMask) clone.textMask = { ...entry.textMask }
+  return clone
+}
+
+function validateTextMask(textMask: unknown): TemplateMask {
+  if (typeof textMask !== 'object' || textMask === null || !isValidMask(textMask as TemplateMask)) {
+    throw new Error('保存模板库蒙版失败：文字蒙版数据不合法')
+  }
+  const mask = textMask as TemplateMask
+  return { x: mask.x, y: mask.y, width: mask.width, height: mask.height, radius: mask.radius }
 }
 
 function validateMasks(masks: unknown): TemplateMask[] {
@@ -141,13 +152,19 @@ export function createTemplateLibrary(baseDir: string): TemplateLibrary {
       })
     },
 
-    saveMasks(hash: string, masks: TemplateMask[]): Promise<void> {
+    saveMasks(hash: string, masks: TemplateMask[], textMask?: TemplateMask): Promise<void> {
       return enqueue(async () => {
         const valid = validateMasks(masks)
+        const validText = textMask === undefined ? undefined : validateTextMask(textMask)
         const entries = await readEntries()
         const idx = entries.findIndex((e) => e.hash === hash)
         if (idx < 0) throw new Error('模板库中不存在该模板，无法保存蒙版')
-        entries[idx] = { ...entries[idx], masks: valid, updatedAt: new Date().toISOString() }
+        entries[idx] = {
+          ...entries[idx],
+          masks: valid,
+          ...(validText ? { textMask: validText } : {}),
+          updatedAt: new Date().toISOString()
+        }
         await writeEntries(entries)
       })
     },

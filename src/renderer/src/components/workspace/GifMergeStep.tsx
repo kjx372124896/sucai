@@ -21,6 +21,8 @@ export type GifMergeStepProps = {
   /** 提示词/出图/切图中：此时不能清空本轮 */
   roundBusy: boolean
   onTransformChange: (groupIndex: 0 | 1 | 2, slotIndex: 0 | 1 | 2, transform: SlotTransform) => void
+  /** 直接编辑推荐语（两行，\n 分行） */
+  onTaglineChange: (value: string) => void
   onSetFrameDuration: (ms: GifFrameDurationMs) => void
   onEncode: () => void
   onCancel: () => void
@@ -40,6 +42,7 @@ export function GifMergeStep({
   gifProgress,
   roundBusy,
   onTransformChange,
+  onTaglineChange,
   onSetFrameDuration,
   onEncode,
   onCancel,
@@ -77,7 +80,7 @@ export function GifMergeStep({
       <SectionHeading
         step="3"
         title="GIF 合并"
-        description="左侧拖动/缩放图片完成模板预览；右侧设置参数并合成 3 帧循环 GIF，完成后自动进入第 4 步。"
+        description="左侧拖动/缩放图片、直接编辑推荐语完成模板预览；右侧设置参数并合成 3 帧循环 GIF，完成后自动进入第 4 步。"
         actions={
           <>
             <span
@@ -131,6 +134,7 @@ export function GifMergeStep({
         <Compositor
           state={state}
           onTransformChange={onTransformChange}
+          onTaglineChange={onTaglineChange}
           onOpenMaskEditor={onOpenMaskEditor}
         />
         <GifPanel

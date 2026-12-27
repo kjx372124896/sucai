@@ -84,6 +84,8 @@ export type WorkspaceController = {
   toggleTile(groupIndex: number, tileIndex: number): { ok: boolean; error?: string }
   moveTile(groupIndex: number, from: number, to: number): void
   updatePrompt(index: number, patch: Partial<Pick<PromptDraft, 'scene' | 'person' | 'text'>>): void
+  /** 直接编辑推荐语（第 1/3 步）；两行文本用 \n 分行。修改会让已有 GIF 变为过期 */
+  updateTagline(text: string): void
   updateSlotTransform(groupIndex: GroupIndex, slotIndex: 0 | 1 | 2, transform: SlotTransform): void
   setGifFrameDuration(ms: GifFrameDurationMs): void
   setGifOutputLongEdge(px: GifOutputLongEdge): void
@@ -127,7 +129,7 @@ function patchGroup(
 }
 
 /**
- * GIF 内容指纹：只包含会影响合成画面的状态（模板与蒙版、分组结果/切图/选图/变换、输出参数）。
+ * GIF 内容指纹：只包含会影响合成画面的状态（模板与蒙版、文字蒙版与推荐语、分组结果/切图/选图/变换、输出参数）。
  * 合成开始与结束时各取一次；若不同，说明编码期间内容发生了变化，新文件相对当前内容已过期。
  */
 function gifContentKey(state: ProjectState): string {
@@ -135,8 +137,10 @@ function gifContentKey(state: ProjectState): string {
     templates: state.templates.map((t) => ({
       media: t.media ? [t.media.id, t.media.width, t.media.height] : null,
       masks: t.masks,
-      masksConfigured: t.masksConfigured
+      masksConfigured: t.masksConfigured,
+      textMask: t.textMask ?? null
     })),
+    tagline: state.tagline,
     groups: state.groups.map((g) => ({
       result: g.result?.id ?? null,
       tiles: g.tiles?.map((t) => [t.index, t.media.id]) ?? null,
@@ -261,17 +265,20 @@ export function createWorkspaceController(
       if (run.cancelled || !isActive(projectId)) return
       updateProject(
         projectId,
-        (p) => ({
-          ...p,
-          prompts: result.slice(0, 3).map((r, i) => ({
-            id: p.prompts[i]?.id ?? `${makeTaskId('prompt')}-${i}`,
-            index: i as 0 | 1 | 2,
-            scene: r.scene,
-            person: r.person,
-            text: r.prompt
-          })),
-          promptRun: { status: 'idle' }
-        }),
+        (p) =>
+          invalidateGif({
+            ...p,
+            prompts: result.prompts.slice(0, 3).map((r, i) => ({
+              id: p.prompts[i]?.id ?? `${makeTaskId('prompt')}-${i}`,
+              index: i as 0 | 1 | 2,
+              scene: r.scene,
+              person: r.person,
+              text: r.prompt
+            })),
+            // 推荐语与提示词一同生成；推荐语会渲染进 GIF，已有 GIF 因此变为过期
+            tagline: result.tagline,
+            promptRun: { status: 'idle' }
+          }),
         true
       )
     } catch (err) {
@@ -543,6 +550,14 @@ export function createWorkspaceController(
       ...p,
       prompts: p.prompts.map((pr, i) => (i === index ? { ...pr, ...patch } : pr))
     }))
+  }
+
+  function updateTagline(text: string): void {
+    const project = store.getState().currentProject
+    if (!project || typeof text !== 'string') return
+    const next = text.slice(0, 200)
+    if (project.tagline === next) return
+    updateProject(project.id, (p) => invalidateGif({ ...p, tagline: next }))
   }
 
   function updateSlotTransform(
@@ -828,6 +843,7 @@ export function createWorkspaceController(
     toggleTile,
     moveTile,
     updatePrompt,
+    updateTagline,
     updateSlotTransform,
     setGifFrameDuration,
     setGifOutputLongEdge,
@@ -876,6 +892,9 @@ export function createControllerHandle(factory: () => WorkspaceController): Cont
     },
     updatePrompt: (index, patch) => {
       current?.updatePrompt(index, patch)
+    },
+    updateTagline: (text) => {
+      current?.updateTagline(text)
     },
     updateSlotTransform: (groupIndex, slotIndex, transform) => {
       current?.updateSlotTransform(groupIndex, slotIndex, transform)

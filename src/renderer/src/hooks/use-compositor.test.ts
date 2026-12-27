@@ -10,6 +10,7 @@ import {
   clampZoom,
   drawComposite,
   hitTestSlot,
+  layoutTagline,
   panSlotTransform,
   resolveCompositeTab,
   setSlotScale
@@ -293,6 +294,151 @@ describe('drawComposite', () => {
     expect(guided.calls.filter((c) => c.op === 'stroke')).toHaveLength(3)
     expect(guided.calls.filter((c) => c.op === 'fillText')).toHaveLength(3)
     expect(guided.calls.some((c) => c.op === 'setLineDash')).toBe(true)
+  })
+
+  describe('text mask & tagline', () => {
+    const textMask = { x: 0.06, y: 0.8, width: 0.88, height: 0.16, radius: 0.25 }
+    const tagline = '原木风客厅实拍图\n这款沙发坐着太舒服'
+
+    it('draws the tagline banner inside the text mask region on top of the slots', () => {
+      const { ctx, calls } = fakeCtx()
+      drawComposite(ctx, {
+        templateImage,
+        templateSize,
+        outputSize: { width: 1000, height: 1000 },
+        masks,
+        slotImages,
+        slotTransforms: [IDENTITY, IDENTITY, IDENTITY],
+        textMask,
+        tagline
+      })
+
+      const layout = layoutTagline(textMask, ['原木风客厅实拍图', '这款沙发坐着太舒服'], 1000, 1000)
+      expect(layout).not.toBeNull()
+      // 第 4 个圆角矩形即文字蒙版横幅：(60, 800) 880×160，圆角 0.25×160=40
+      const roundRects = calls.filter((c) => c.op === 'roundRect').map((c) => c.args)
+      expect(roundRects).toHaveLength(4)
+      expectNumbersClose(roundRects[3], [60, 800, 880, 160, 40])
+
+      // 横幅填充 + 裁剪区域后按两行居中绘制白字
+      expect(calls.filter((c) => c.op === 'fill')).toHaveLength(1)
+      expect(calls.filter((c) => c.op === 'clip')).toHaveLength(4)
+      const texts = calls.filter((c) => c.op === 'fillText').map((c) => c.args)
+      expect(texts.map((t) => t[0])).toEqual(['原木风客厅实拍图', '这款沙发坐着太舒服'])
+      expect(texts[0][1]).toBeCloseTo(500, 5)
+      expect(texts[1][1]).toBeCloseTo(500, 5)
+      expect((texts[1][2] as number) - (texts[0][2] as number)).toBeCloseTo(layout!.lineHeight, 5)
+      // 两行文字整体垂直居中于文字蒙版
+      const midY = ((texts[0][2] as number) + (texts[1][2] as number)) / 2
+      expect(midY).toBeCloseTo(880, 5)
+    })
+
+    it('scales every tagline rect with the output size', () => {
+      const { ctx, calls } = fakeCtx()
+      drawComposite(ctx, {
+        templateImage,
+        templateSize,
+        outputSize: { width: 500, height: 500 },
+        masks,
+        slotImages,
+        slotTransforms: [IDENTITY, IDENTITY, IDENTITY],
+        textMask,
+        tagline
+      })
+      const roundRects = calls.filter((c) => c.op === 'roundRect').map((c) => c.args)
+      expectNumbersClose(roundRects[3], [30, 400, 440, 80, 20])
+    })
+
+    it('draws no banner when the tagline is empty or the text mask is missing', () => {
+      for (const extra of [{ textMask, tagline: '' }, { tagline }, { textMask }]) {
+        const { ctx, calls } = fakeCtx()
+        drawComposite(ctx, {
+          templateImage,
+          templateSize,
+          outputSize: { width: 1000, height: 1000 },
+          masks,
+          slotImages,
+          slotTransforms: [IDENTITY, IDENTITY, IDENTITY],
+          ...extra
+        })
+        expect(calls.filter((c) => c.op === 'roundRect')).toHaveLength(3)
+        expect(calls.filter((c) => c.op === 'fill')).toHaveLength(0)
+        expect(calls.filter((c) => c.op === 'fillText')).toHaveLength(0)
+      }
+    })
+
+    it('shows a dashed placeholder with 推荐语 in preview guides when the tagline is empty', () => {
+      const { ctx, calls } = fakeCtx()
+      drawComposite(ctx, {
+        templateImage,
+        templateSize,
+        outputSize: { width: 1000, height: 1000 },
+        masks,
+        slotImages,
+        slotTransforms: [IDENTITY, IDENTITY, IDENTITY],
+        textMask,
+        tagline: '',
+        showGuides: true
+      })
+      // 3 个槽位辅助线 + 文字蒙版占位虚线
+      expect(calls.filter((c) => c.op === 'stroke')).toHaveLength(4)
+      const texts = calls.filter((c) => c.op === 'fillText').map((c) => c.args)
+      expect(texts).toHaveLength(4)
+      expect(texts[3][0]).toBe('推荐语')
+      expect(texts[3][1]).toBeCloseTo(500, 5)
+      expect(texts[3][2]).toBeCloseTo(880, 5)
+    })
+  })
+})
+
+describe('layoutTagline', () => {
+  const textMask = { x: 0.06, y: 0.8, width: 0.88, height: 0.16, radius: 0.25 }
+
+  it('returns null for empty input or degenerate geometry', () => {
+    expect(layoutTagline(textMask, [], 1000, 1000)).toBeNull()
+    expect(layoutTagline(textMask, ['   '], 1000, 1000)).toBeNull()
+    expect(layoutTagline({ ...textMask, width: 0 }, ['春夏秋冬东南西北'], 1000, 1000)).toBeNull()
+    expect(layoutTagline(textMask, ['春夏秋冬东南西北'], 0, 1000)).toBeNull()
+  })
+
+  it('places the banner at the normalized mask rect and centers lines vertically', () => {
+    const layout = layoutTagline(textMask, ['第一行八个字呀呀', '第二行八个字呀呀'], 1000, 1000)!
+    expect(layout.x).toBeCloseTo(60, 5)
+    expect(layout.y).toBeCloseTo(800, 5)
+    expect(layout.w).toBeCloseTo(880, 5)
+    expect(layout.h).toBeCloseTo(160, 5)
+    expect(layout.r).toBeCloseTo(40, 5)
+    expect(layout.lines).toEqual(['第一行八个字呀呀', '第二行八个字呀呀'])
+    expect(layout.centerX).toBeCloseTo(500, 5)
+    const midY = (layout.firstLineY + (layout.firstLineY + layout.lineHeight)) / 2
+    expect(midY).toBeCloseTo(880, 5)
+  })
+
+  it('shrinks the font so longer or more lines still fit inside the mask', () => {
+    const short = layoutTagline(textMask, ['春夏秋冬东南', '春夏秋冬东南'], 480, 640)!
+    const long = layoutTagline(
+      textMask,
+      ['春夏秋冬东南西北上下左右', '春夏秋冬东南西北上下左右'],
+      480,
+      640
+    )!
+    expect(long.fontSize).toBeLessThan(short.fontSize)
+    expect(2 * long.lineHeight).toBeLessThanOrEqual(long.h)
+    expect(2 * short.lineHeight).toBeLessThanOrEqual(short.h)
+    const three = layoutTagline(
+      textMask,
+      ['春夏秋冬东南', '春夏秋冬东南', '春夏秋冬东南'],
+      480,
+      640
+    )!
+    expect(three.fontSize).toBeLessThan(short.fontSize)
+    expect(3 * three.lineHeight).toBeLessThanOrEqual(three.h)
+    // 字体不会溢出文字蒙版宽度：最宽一行按 1em/字估算不超过横幅宽度
+    expect(long.fontSize * 12).toBeLessThanOrEqual(long.w)
+    // 字号为正整数且行高约 1.22 倍字号
+    expect(Number.isInteger(short.fontSize)).toBe(true)
+    expect(short.fontSize).toBeGreaterThan(0)
+    expect(short.lineHeight).toBeCloseTo(short.fontSize * 1.22, 5)
   })
 })
 

@@ -145,9 +145,30 @@ describe('validateIpcInput', () => {
       validateIpcInput(IPC.templatesUpsert, {
         projectId: 'proj-1',
         assetPath: 'assets/a.png',
+        masks: validMasks,
+        textMask: { x: 0.06, y: 0.8, width: 0.88, height: 0.16, radius: 0.25 }
+      })
+    ).toMatchObject({
+      assetPath: 'assets/a.png',
+      textMask: { x: 0.06, y: 0.8, width: 0.88, height: 0.16, radius: 0.25 }
+    })
+    // 缺少 textMask 仍兼容（使用默认文字蒙版）
+    expect(
+      validateIpcInput(IPC.templatesUpsert, {
+        projectId: 'proj-1',
+        assetPath: 'assets/a.png',
         masks: validMasks
       })
     ).toMatchObject({ assetPath: 'assets/a.png' })
+    // 越界的文字蒙版被拒绝
+    expect(() =>
+      validateIpcInput(IPC.templatesUpsert, {
+        projectId: 'p1',
+        assetPath: 'assets/a.png',
+        masks: validMasks,
+        textMask: { x: 0.9, y: 0.8, width: 0.88, height: 0.16, radius: 0.25 }
+      })
+    ).toThrow(/IPC 参数无效/)
     expect(() =>
       validateIpcInput(IPC.templatesSaveMasks, { hash: 'abc', masks: validMasks.slice(0, 2) })
     ).toThrow(/IPC 参数无效/)

@@ -1,8 +1,9 @@
 import { z } from 'zod'
+import { isValidMask } from './contracts'
 import type {
   MediaAsset,
   ProjectState,
-  PromptDraftInput,
+  PromptGenerationResult,
   ProviderSaveInput,
   PublicProviderConfig,
   TemplateMask
@@ -74,6 +75,8 @@ export type TemplateLibraryEntry = {
   width: number
   height: number
   masks: TemplateMask[]
+  /** 文字蒙版区域（旧版本条目可能没有） */
+  textMask?: TemplateMask
   updatedAt: string
 }
 
@@ -100,7 +103,7 @@ export type GeneratePromptsRequest = {
   extraInstruction?: string
 }
 
-export type GeneratePromptsResult = PromptDraftInput[]
+export type GeneratePromptsResult = PromptGenerationResult
 
 export type GenerateImageRequest = {
   projectId: string
@@ -207,7 +210,8 @@ export const ipcInputSchemas = {
   [IPC.templatesUpsert]: z.object({
     projectId: projectIdSchema,
     assetPath: relPathSchema,
-    masks: zodSchemas.validMasks
+    masks: zodSchemas.validMasks,
+    textMask: zodSchemas.templateMask.refine(isValidMask, '文字蒙版位置或尺寸不合法').optional()
   }),
   [IPC.templatesSaveMasks]: z.object({ hash: hashSchema, masks: zodSchemas.validMasks }),
   [IPC.templatesList]: noInputSchema,
@@ -295,6 +299,7 @@ export type WorkbenchApi = {
       projectId: string
       assetPath: string
       masks: TemplateMask[]
+      textMask?: TemplateMask
     }): Promise<TemplateLibraryEntry>
     saveMasks(hash: string, masks: TemplateMask[]): Promise<void>
     list(): Promise<TemplateLibraryEntry[]>

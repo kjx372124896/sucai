@@ -117,6 +117,8 @@ export type MockProvider = {
   close(): Promise<void>
 }
 
+export const MOCK_TAGLINE = '原木风客厅实拍图\n这款沙发坐着太舒服'
+
 export const MOCK_PROMPTS = [
   {
     scene: '明亮客厅',
@@ -210,7 +212,13 @@ export async function startMockProvider(): Promise<MockProvider> {
           return
         }
         sendJson(res, 200, {
-          choices: [{ message: { content: JSON.stringify({ prompts: MOCK_PROMPTS }) } }]
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({ tagline: MOCK_TAGLINE, prompts: MOCK_PROMPTS })
+              }
+            }
+          ]
         })
         return
       }

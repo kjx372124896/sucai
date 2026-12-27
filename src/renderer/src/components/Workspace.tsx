@@ -47,19 +47,25 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
   )
 
   const handleSaveMasks = useCallback(
-    async (index: 0 | 1 | 2, masks: TemplateMask[]): Promise<void> => {
+    async (index: 0 | 1 | 2, masks: TemplateMask[], textMask: TemplateMask): Promise<void> => {
       const state = getProjectStore().getState()
       const current = state.currentProject
       if (!current) return
       const slot = current.templates[index]
       if (!slot.media) return
       const cloned = masks.map((m) => ({ ...m }))
+      const clonedTextMask = { ...textMask }
 
       // 先写入项目状态（立即落盘），保证即使模板库同步失败也不丢蒙版
       state.updateState(
         (p) => {
           const templates = [...p.templates] as ProjectState['templates']
-          templates[index] = { ...p.templates[index], masks: cloned, masksConfigured: true }
+          templates[index] = {
+            ...p.templates[index],
+            masks: cloned,
+            masksConfigured: true,
+            textMask: clonedTextMask
+          }
           return invalidateGif({ ...p, templates })
         },
         { immediate: true }
@@ -69,7 +75,8 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
         const entry = await getBridge().templates.upsert({
           projectId: current.id,
           assetPath: slot.media.path,
-          masks: cloned
+          masks: cloned,
+          textMask: clonedTextMask
         })
         getProjectStore()
           .getState()
@@ -209,6 +216,7 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
                 onGeneratePrompts={() => void controller.generatePrompts()}
                 onCancelPrompts={() => void controller.cancelPrompts()}
                 onPromptChange={handlePromptChange}
+                onTaglineChange={(value) => controller.updateTagline(value)}
               />
             )}
 
@@ -235,6 +243,7 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
                 gifProgress={gifProgress}
                 roundBusy={roundBusy}
                 onTransformChange={(g, s, t) => controller.updateSlotTransform(g, s, t)}
+                onTaglineChange={(value) => controller.updateTagline(value)}
                 onSetFrameDuration={(ms) => controller.setGifFrameDuration(ms)}
                 onEncode={() => void controller.encodeGif()}
                 onCancel={() => void controller.cancelGif()}
@@ -258,7 +267,8 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
           key={`${maskEditorIndex}-${editingTemplate.media.id}`}
           projectId={project.id}
           template={editingTemplate}
-          onSave={(masks) => handleSaveMasks(maskEditorIndex, masks)}
+          tagline={project.tagline}
+          onSave={(masks, textMask) => handleSaveMasks(maskEditorIndex, masks, textMask)}
           onCancel={() => setMaskEditorIndex(null)}
         />
       )}

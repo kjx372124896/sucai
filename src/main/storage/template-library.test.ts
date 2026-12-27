@@ -84,6 +84,33 @@ describe('template-library', () => {
     expect(found?.id).toBe(entry.id)
   })
 
+  it('saves and returns the text mask with the image masks, validating and cloning it', async () => {
+    await lib.upsertFromImage({
+      hash: 'hash-a',
+      name: '模板A.png',
+      imageBytes: makePng(6, 4),
+      ext: 'png',
+      width: 6,
+      height: 4
+    })
+    const textMask = { x: 0.1, y: 0.7, width: 0.8, height: 0.2, radius: 0.3 }
+    await lib.saveMasks('hash-a', masks, textMask)
+    const found = await lib.findByHash('hash-a')
+    expect(found?.textMask).toEqual(textMask)
+    expect(found?.textMask).not.toBe(textMask)
+    // 再保存不带文字蒙版时保留原有文字蒙版
+    await lib.saveMasks(
+      'hash-a',
+      masks.map((m) => ({ ...m, radius: 0.1 }))
+    )
+    expect((await lib.findByHash('hash-a'))?.textMask).toEqual(textMask)
+    // 非法文字蒙版被拒绝
+    await expect(
+      lib.saveMasks('hash-a', masks, { ...textMask, x: 0.5, width: 0.8 })
+    ).rejects.toThrow(/文字蒙版/)
+    expect((await lib.findByHash('hash-a'))?.textMask).toEqual(textMask)
+  })
+
   it('rejects invalid mask arrays and unknown hashes', async () => {
     await lib.upsertFromImage({
       hash: 'hash-a',
