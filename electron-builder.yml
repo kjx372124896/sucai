@@ -1,6 +1,7 @@
+# appId 保持不变，保证改名后安装新版本时能覆盖升级旧版「图片工作台」与沿用同一应用身份
 appId: com.yingce.image-workbench
-productName: 图片工作台
-copyright: Copyright © 2026 image-workbench
+productName: 素材工作台
+copyright: Copyright © 2026 sucai-workbench
 
 directories:
   output: release
@@ -9,6 +10,7 @@ directories:
 files:
   - out/**
   - package.json
+  - build/icon.png
   - '!node_modules/**'
 
 asar: true
@@ -25,7 +27,7 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: image-workbench-${version}-${arch}-${target}.${ext}
+  artifactName: sucai-workbench-${version}-${arch}-${target}.${ext}
 
 nsis:
   oneClick: false
@@ -33,11 +35,11 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: 图片工作台
-  artifactName: image-workbench-${version}-setup.${ext}
+  shortcutName: 素材工作台
+  artifactName: sucai-workbench-${version}-setup.${ext}
 
 portable:
-  artifactName: image-workbench-${version}-portable.${ext}
+  artifactName: sucai-workbench-${version}-portable.${ext}
 
 mac:
   icon: build/icon.png

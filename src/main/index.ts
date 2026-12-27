@@ -10,6 +10,7 @@ import { createAssetStore } from './storage/asset-store'
 import { createProjectStore } from './storage/project-store'
 import { createTemplateLibrary } from './storage/template-library'
 import { createTaskManager } from './task-manager'
+import { migrateLegacyUserData } from './user-data'
 import type { TaskUpdate } from '@shared/ipc-contract'
 
 const isDev = !app.isPackaged
@@ -17,7 +18,13 @@ const isDev = !app.isPackaged
 // E2E / 自动化测试可通过环境变量指定隔离的数据目录
 if (process.env['WORKBENCH_USER_DATA']) {
   app.setPath('userData', process.env['WORKBENCH_USER_DATA'])
+} else {
+  // 应用由「图片工作台」改名为「素材工作台」：把旧数据目录迁移到新名称下，保留已有模板、历史与供应商配置
+  migrateLegacyUserData(app.getPath('appData'))
 }
+
+// 与 electron-builder appId 保持一致，让 Windows 任务栏使用应用自身图标而非 Electron 默认图标
+if (process.platform === 'win32') app.setAppUserModelId('com.yingce.image-workbench')
 
 // 自定义协议必须在 app ready 之前注册权限
 registerMediaScheme()
@@ -31,7 +38,9 @@ function createWindow(): void {
     minWidth: 1120,
     minHeight: 720,
     show: false,
-    title: '图片工作台',
+    title: '素材工作台',
+    // 窗口标题栏与任务栏图标：开发时读项目 build/icon.png，打包后读 asar 内的 build/icon.png
+    icon: join(__dirname, '../../build/icon.png'),
     autoHideMenuBar: true,
     backgroundColor: '#f5f5f4',
     webPreferences: {

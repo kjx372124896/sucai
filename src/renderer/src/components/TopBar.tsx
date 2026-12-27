@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { AlertTriangle, ArrowLeft, Check, Images, Loader2, Pencil, Settings } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Check, Loader2, Pencil, Settings } from 'lucide-react'
 import { useProjectStore } from '../stores/project-store'
+import { BrandMark } from './BrandMark'
 import { Button } from './ui/Button'
 
 export function TopBar({ onOpenSettings }: { onOpenSettings: () => void }): React.JSX.Element {
@@ -37,10 +38,8 @@ export function TopBar({ onOpenSettings }: { onOpenSettings: () => void }): Reac
       </Button>
       <span className="mx-1 h-5 w-px bg-[var(--wb-border)]" aria-hidden="true" />
       <div className="flex min-w-0 items-center gap-2.5">
-        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--wb-primary)] text-[var(--wb-primary-contrast)]">
-          <Images className="h-3.5 w-3.5" aria-hidden="true" />
-        </span>
-        <span className="shrink-0 text-sm font-semibold tracking-tight">图片工作台</span>
+        <BrandMark className="h-7 w-7 shrink-0" />
+        <span className="shrink-0 text-sm font-semibold tracking-tight">素材工作台</span>
         <span className="text-[var(--wb-border-strong)]" aria-hidden="true">
           /
         </span>

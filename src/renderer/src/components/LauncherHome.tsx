@@ -1,5 +1,6 @@
-import { Film, Images, Settings, type LucideIcon } from 'lucide-react'
+import { Film, Settings, type LucideIcon } from 'lucide-react'
 import { useProjectStore } from '../stores/project-store'
+import { BrandMark } from './BrandMark'
 import { Button } from './ui/Button'
 
 type FeatureTile = {
@@ -31,11 +32,9 @@ export function LauncherHome({
     <div className="flex h-full flex-col overflow-hidden bg-[var(--wb-bg)]">
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--wb-border)] bg-[var(--wb-surface)] px-6">
         <div className="flex items-center gap-2.5">
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--wb-primary)] text-[var(--wb-primary-contrast)]">
-            <Images className="h-4 w-4" aria-hidden="true" />
-          </span>
+          <BrandMark className="h-8 w-8 shrink-0" />
           <div>
-            <div className="text-[15px] font-semibold leading-tight tracking-tight">图片工作台</div>
+            <div className="text-[15px] font-semibold leading-tight tracking-tight">素材工作台</div>
             <div className="text-[11px] leading-tight text-[var(--wb-text-muted)]">
               选择要使用的功能
             </div>

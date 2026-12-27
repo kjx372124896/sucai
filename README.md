@@ -1,4 +1,4 @@
-# 图片工作台（买家秀合成）
+# 素材工作台（买家秀合成）
 
 Windows 桌面应用：导入商品参考图与 3 张模板图，用文本模型一次生成 3 份互不重复的提示词，每份各带 1 条两行推荐语，并发各生成 1 张 2×2 四宫格买家秀图，切成 4 张后每组选 3 张，按圆角矩形蒙版嵌入 3 张模板并可拖动/缩放，每份推荐语以纯黑文字渲染在对应模板（帧）的文字蒙版区域，最后合成 3 帧循环 GIF 导出。一个模板（3 张模板图 + 蒙版）可反复用于不同商品：每个商品合成 GIF 后会自动记入历史记录，「清空本轮」即可换下一个商品继续用同一模板生成。
 
@@ -62,7 +62,7 @@ bun run icons        # 重新生成 build/icon.png 与 build/icon.ico
 应用数据保存在 Electron `userData` 目录，Windows 默认为：
 
 ```text
-%APPDATA%\图片工作台\
+%APPDATA%\素材工作台\
   config.json                 # 供应商非敏感配置、默认供应商
   secrets.bin                 # safeStorage 加密后的密钥（键：providerId）
   templates\                  # 本机模板库
@@ -76,7 +76,8 @@ bun run icons        # 重新生成 build/icon.png 与 build/icon.ico
       exports\                # 导出的 GIF（含已保存到历史记录的 GIF）
 ```
 
-- **备份**：退出应用后复制整个 `%APPDATA%\图片工作台` 目录即可；恢复时覆盖回同一位置。
+- **备份**：退出应用后复制整个 `%APPDATA%\素材工作台` 目录即可；恢复时覆盖回同一位置。
+- **改名迁移**：从旧名「图片工作台」升级时，首次启动会自动把 `%APPDATA%\图片工作台` 迁移为 `%APPDATA%\素材工作台`（优先整体重命名；若旧版仍在运行占用目录，则复制配置、密钥、`projects` 与 `templates`），已有模板、历史与供应商配置无需手动迁移。
 - **隔离数据目录**：设置环境变量 `WORKBENCH_USER_DATA=<目录>` 可让应用使用指定目录（E2E 测试即用此方式，不会污染真实数据）。
 - `project.json`、`index.json` 等均采用「写临时文件 → fsync → 原子重命名」，避免断电写坏。
 - 自定义协议 `wb-media://project/<projectId>/<relativePath>` 与 `wb-media://template/<imageFile>` 只解析到上述根目录内的文件，拒绝 `..`、编码绕过、绝对路径与符号链接逃逸。
@@ -93,7 +94,7 @@ bun run icons        # 重新生成 build/icon.png 与 build/icon.ico
 - GIF 编码进度粒度为粗粒度（渲染/量化/保存三个阶段），编码本身在一次 Worker 调用内完成。
 - 删除商品参考图、模板槽位仅从项目状态移除，对应物理素材文件在删除整个项目时一并清理；「清空本轮」只重置状态，本轮素材与 GIF 文件仍保留在模板项目目录中（删除模板时一并删除）。
 - 首版不做账号、云同步、模板文字/贴纸编辑、PSD、自动识别模板照片区域、费用统计与自动更新。
-- 安装包未配置代码签名证书，首次运行可能触发 Windows SmartScreen 提示；应用图标由 `scripts/generate-icons.mjs` 以简单几何图形生成。
+- 安装包未配置代码签名证书，首次运行可能触发 Windows SmartScreen 提示；应用图标由 `scripts/generate-icons.mjs` 程序化生成（墨绿圆角底 + 三张扇形叠放的素材卡片 + 琥珀色播放徽章，`icon.ico` 内嵌 16–256 多尺寸）。
 
 ## 目录结构
 

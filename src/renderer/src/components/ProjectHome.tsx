@@ -3,6 +3,7 @@ import { ArrowLeft, FolderOpen, Images, Play, Plus, Settings, Trash2 } from 'luc
 import type { ProjectSummary } from '@shared/ipc-contract'
 import { mediaUrl } from '../lib/media'
 import { useProjectStore } from '../stores/project-store'
+import { BrandMark } from './BrandMark'
 import { Button, IconButton } from './ui/Button'
 import { InlineError } from './ui/Field'
 import { ConfirmDialog } from './ui/Modal'
@@ -139,12 +140,10 @@ export function ProjectHome({ onOpenSettings }: { onOpenSettings: () => void }):
             返回上一级
           </Button>
           <span className="mx-1 h-5 w-px bg-[var(--wb-border)]" aria-hidden="true" />
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--wb-primary)] text-[var(--wb-primary-contrast)]">
-            <Images className="h-4 w-4" aria-hidden="true" />
-          </span>
+          <BrandMark className="h-8 w-8 shrink-0" />
           <div>
             <div className="text-[15px] font-semibold leading-tight tracking-tight">
-              图片工作台 · 动图模板
+              素材工作台 · 动图模板
             </div>
             <div className="text-[11px] leading-tight text-[var(--wb-text-muted)]">
               一个模板可反复用于不同商品，卡片封面为该模板最近一次生成的成品动图
