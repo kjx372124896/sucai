@@ -18,6 +18,7 @@ import {
   type MediaAsset,
   type ProjectState,
   type PromptDraft,
+  type PromptDraftInput,
   type PublicProviderConfig,
   type SlotTransform
 } from '@shared/contracts'
@@ -106,6 +107,30 @@ type GifRun = {
   cancelled: boolean
   staleBefore: boolean
   contentKey: string
+}
+
+/**
+ * 校验主进程返回的提示词结果。IPC 数据来自另一个进程，运行时结构可能与类型不一致
+ * （例如开发时主进程仍是旧版本）；这里在写入状态前拦截，避免错误进入 store updater 后被静默吞掉。
+ */
+function toPromptDrafts(result: unknown): PromptDraftInput[] {
+  if (!Array.isArray(result) || result.length !== 3) {
+    throw new Error('提示词生成结果格式无效：未返回 3 份提示词')
+  }
+  return result.map((item, i) => {
+    const r = item as Record<string, unknown> | null | undefined
+    if (
+      !r ||
+      typeof r !== 'object' ||
+      typeof r.scene !== 'string' ||
+      typeof r.person !== 'string' ||
+      typeof r.prompt !== 'string' ||
+      typeof r.tagline !== 'string'
+    ) {
+      throw new Error(`提示词生成结果格式无效：第 ${i + 1} 份提示词字段不完整`)
+    }
+    return { scene: r.scene, person: r.person, prompt: r.prompt, tagline: r.tagline }
+  })
 }
 
 function defaultMakeTaskId(prefix: string): string {
@@ -266,12 +291,15 @@ export function createWorkspaceController(
           : {})
       })
       if (run.cancelled || !isActive(projectId)) return
+      // 先校验结果再更新状态：updateState 会静默吞掉 updater 抛出的异常，
+      // 若在 updater 内访问错误结构，promptRun 会永远停在 generating。
+      const drafts = toPromptDrafts(result)
       updateProject(
         projectId,
         (p) =>
           invalidateGif({
             ...p,
-            prompts: result.slice(0, 3).map((r, i) => ({
+            prompts: drafts.map((r, i) => ({
               id: p.prompts[i]?.id ?? `${makeTaskId('prompt')}-${i}`,
               index: i as 0 | 1 | 2,
               scene: r.scene,

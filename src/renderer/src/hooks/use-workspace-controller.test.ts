@@ -282,6 +282,29 @@ describe('workspace controller: generate prompts', () => {
     expect(t.imageCalls).toHaveLength(0)
   })
 
+  it('marks promptRun failed instead of sticking in generating when the bridge returns an unexpected shape', async () => {
+    const t = setup()
+    await openProject(t.store)
+    // 模拟主进程仍为旧版本：返回的是顶层 tagline + prompts 对象而不是 PromptDraftInput[]
+    t.setGeneratePrompts(
+      async () =>
+        ({
+          tagline: '旧版推荐语第一行\n旧版推荐语第二行',
+          prompts: [
+            { scene: '客厅', person: '女性', prompt: '旧提示词1' },
+            { scene: '卧室', person: '男性', prompt: '旧提示词2' },
+            { scene: '阳台', person: '老人', prompt: '旧提示词3' }
+          ]
+        }) as unknown as GeneratePromptsResult
+    )
+    await t.controller.generatePrompts()
+    const p = t.store.getState().currentProject!
+    expect(p.promptRun.status).toBe('failed')
+    expect(p.promptRun.error).toMatch(/提示词生成结果格式无效/)
+    // 原有提示词保持不变
+    expect(p.prompts.map((x) => x.text)).toEqual(['提示词一', '提示词二', '提示词三'])
+  })
+
   it('fails without calling the provider when no text provider or no product reference exists', async () => {
     const empty = projectWithPrompts()
     empty.settings = {}
