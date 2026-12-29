@@ -93,7 +93,7 @@ export function createOpenAiTextProvider(
         throw new ProviderError('invalid_response', '文本模型未返回提示词内容')
       }
       try {
-        return parsePromptResponse(text)
+        return parsePromptResponse(text, input.expectedCount ?? 3)
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         throw new ProviderError('invalid_response', sanitizeMessage(message, apiKey))

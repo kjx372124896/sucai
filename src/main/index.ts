@@ -6,6 +6,7 @@ import { handleMediaProtocol, registerMediaScheme } from './media-protocol'
 import { isAllowedNavigationUrl } from './navigation'
 import { createElectronSafeStorageCipher, createSettingsStore } from './settings-store'
 import { createProviderRegistry } from './providers/registry'
+import { createDialogPathStore } from './dialog-paths'
 import { createAssetStore } from './storage/asset-store'
 import { createProjectStore } from './storage/project-store'
 import { createTemplateLibrary } from './storage/template-library'
@@ -93,6 +94,7 @@ app.whenReady().then(() => {
 
   const projectStore = createProjectStore(baseDir)
   const assetStore = createAssetStore(baseDir, projectStore)
+  const dialogPaths = createDialogPathStore(baseDir)
   const templateLibrary = createTemplateLibrary(templatesRoot)
   const settingsStore = createSettingsStore(baseDir, createElectronSafeStorageCipher())
   const registry = createProviderRegistry(settingsStore)
@@ -113,6 +115,7 @@ app.whenReady().then(() => {
     getWindow: () => mainWindow,
     projectStore,
     assetStore,
+    dialogPaths,
     templateLibrary,
     settingsStore,
     registry,

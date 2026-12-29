@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  effectiveTagline,
   invalidateGif,
   type ProjectState,
   type PromptDraft,
@@ -188,6 +189,11 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
     scrollRef.current?.scrollTo({ top: 0 })
   }, [step])
 
+  // 上传模式没有提示词步骤：停留在第 1 步时自动进入上传并选图
+  useEffect(() => {
+    if (project?.mode === 'upload' && step === 1) setStep(2)
+  }, [project?.mode, step])
+
   if (!project) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-[var(--wb-text-muted)]">
@@ -233,7 +239,7 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
     if (!res.error) {
       setSelectionError(undefined)
       setGifProgress(null)
-      setStep(1)
+      setStep(getProjectStore().getState().currentProject?.mode === 'upload' ? 2 : 1)
     }
     return res
   }
@@ -282,6 +288,7 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
                   }))
                 }
                 onGeneratePrompts={() => void controller.generatePrompts()}
+                onRegeneratePrompt={(i) => void controller.regeneratePrompt(i)}
                 onCancelPrompts={() => void controller.cancelPrompts()}
                 onPromptChange={handlePromptChange}
               />
@@ -294,6 +301,8 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
                 onGenerateImages={() => void handleGenerateImages()}
                 onCancelImages={() => void controller.cancelImages()}
                 onRetryGroup={(i) => void handleRetryGroup(i)}
+                onSetGroupImages={(i, assets) => controller.setGroupImages(i, assets)}
+                onGroupTaglineChange={(i, value) => controller.updateGroupTagline(i, value)}
                 onRetrySplit={(i) => void controller.retrySplit(i)}
                 onToggleTile={handleToggleTile}
                 onMoveTile={(g, from, to) => {
@@ -333,7 +342,7 @@ export function Workspace({ onOpenSettings }: { onOpenSettings: () => void }): R
           key={`${maskEditorIndex}-${editingTemplate.media.id}`}
           projectId={project.id}
           template={editingTemplate}
-          tagline={project.prompts[maskEditorIndex]?.tagline ?? ''}
+          tagline={effectiveTagline(project, maskEditorIndex)}
           otherTemplateIndexes={project.templates
             .filter((t, i) => i !== maskEditorIndex && Boolean(t.media))
             .map((t) => t.index)}

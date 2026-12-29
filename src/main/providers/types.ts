@@ -5,6 +5,8 @@ export type GeneratePromptsInput = {
   userText: string
   extraInstruction?: string
   productImages: Array<{ bytes: Uint8Array; mimeType: string }>
+  /** 期望返回的提示词数量（整批为 3，单份重新生成为 1）；缺省为 3 */
+  expectedCount?: number
 }
 
 export type TextProvider = {

@@ -108,11 +108,17 @@ export type SaveBytesInput = {
 
 export type SettingsSaveInput = ProviderSaveInput
 
+export type ExistingPromptSummary = { scene: string; person: string; prompt: string }
+
 export type GeneratePromptsRequest = {
   projectId: string
   providerId: string
   taskId?: string
   extraInstruction?: string
+  /** 单份重新生成时指定要替换的提示词序号；缺省表示整批生成 3 份 */
+  regenerateIndex?: 0 | 1 | 2
+  /** 已有提示词（单份重新生成时用于避让场景、人物、角度与推荐语） */
+  existingPrompts?: ExistingPromptSummary[]
 }
 
 export type GeneratePromptsResult = PromptDraftInput[]
@@ -199,13 +205,13 @@ export const ipcInputSchemas = {
   [IPC.assetsImportImages]: z.discriminatedUnion('source', [
     z.object({
       projectId: projectIdSchema,
-      role: z.enum(['product', 'template']),
+      role: z.enum(['product', 'template', 'group']),
       source: z.literal('dialog'),
       paths: z.array(z.string().min(1)).max(50).optional()
     }),
     z.object({
       projectId: projectIdSchema,
-      role: z.enum(['product', 'template']),
+      role: z.enum(['product', 'template', 'group']),
       source: z.literal('drop'),
       paths: z.array(z.string().min(1)).min(1, '缺少拖入的文件路径').max(50)
     })
@@ -233,7 +239,18 @@ export const ipcInputSchemas = {
     projectId: projectIdSchema,
     providerId: providerIdSchema,
     taskId: taskIdSchema.optional(),
-    extraInstruction: z.string().max(2000, '补充要求不能超过 2000 字符').optional()
+    extraInstruction: z.string().max(2000, '补充要求不能超过 2000 字符').optional(),
+    regenerateIndex: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+    existingPrompts: z
+      .array(
+        z.object({
+          scene: z.string().max(500),
+          person: z.string().max(500),
+          prompt: z.string().max(4000)
+        })
+      )
+      .max(3)
+      .optional()
   }),
   [IPC.providersGenerateImage]: z.object({
     projectId: projectIdSchema,
@@ -291,7 +308,7 @@ export type WorkbenchApi = {
   assets: {
     importImages(
       projectId: string,
-      role: 'product' | 'template',
+      role: 'product' | 'template' | 'group',
       source: 'dialog' | 'drop',
       paths?: string[]
     ): Promise<ImportImagesResult>

@@ -1,6 +1,7 @@
 import {
   canOpenCompositor,
   createDefaultTextMask,
+  effectiveTagline,
   type GifFrameDurationMs,
   type MediaAsset,
   type ProjectState
@@ -179,7 +180,7 @@ export async function buildGifFramesFromState(
         slotImages,
         slotTransforms: group.transforms,
         textMask: state.templates[i].textMask ?? createDefaultTextMask(),
-        tagline: state.prompts[i]?.tagline ?? ''
+        tagline: effectiveTagline(state, i as 0 | 1 | 2)
       })
       frames.push(blob)
     }

@@ -82,13 +82,21 @@ function setup(initial?: ProjectState, initialDefaults?: ProviderDefaults) {
   const projects = new Map<string, ProjectState>([[state.id, structuredClone(state)]])
   const saves: Array<{ id: string; state: ProjectState }> = []
   const imageCalls: GenerateImageRequest[] = []
-  const promptCalls: Array<{ projectId: string; providerId: string; taskId?: string }> = []
+  const promptCalls: Array<{
+    projectId: string
+    providerId: string
+    taskId?: string
+    regenerateIndex?: 0 | 1 | 2
+    existingPrompts?: Array<{ scene: string; person: string; prompt: string }>
+  }> = []
   const cancelled: string[] = []
   let generateImageImpl: (req: GenerateImageRequest) => Promise<MediaAsset> = async (req) =>
     asset(`result-${req.taskId}`, `assets/result-${req.taskId}.png`)
   let generatePromptsImpl: (req: {
     projectId: string
     providerId: string
+    regenerateIndex?: 0 | 1 | 2
+    existingPrompts?: Array<{ scene: string; person: string; prompt: string }>
   }) => Promise<GeneratePromptsResult> = async () => [
     {
       scene: '新场景1',
@@ -171,7 +179,13 @@ function setup(initial?: ProjectState, initialDefaults?: ProviderDefaults) {
       }
     },
     providers: {
-      generatePrompts: async (req: { projectId: string; providerId: string; taskId?: string }) => {
+      generatePrompts: async (req: {
+        projectId: string
+        providerId: string
+        taskId?: string
+        regenerateIndex?: 0 | 1 | 2
+        existingPrompts?: Array<{ scene: string; person: string; prompt: string }>
+      }) => {
         promptCalls.push(req)
         return generatePromptsImpl(req)
       },
@@ -1325,5 +1339,102 @@ describe('workspace controller: delete gif history entry', () => {
     const before = t.store.getState().currentProject!.gifHistory
     expect(t.controller.deleteGifHistoryEntry('not-exist').error).toBeTruthy()
     expect(t.store.getState().currentProject!.gifHistory).toEqual(before)
+  })
+})
+
+describe('workspace controller: regenerate a single prompt', () => {
+  it('replaces only the requested prompt and passes the existing prompts for avoidance', async () => {
+    const t = setup()
+    await openProject(t.store)
+    await t.controller.generatePrompts()
+    const before = t.store.getState().currentProject!.prompts
+    t.setGeneratePrompts(async () => [
+      {
+        scene: '新单份场景',
+        person: '无人出镜',
+        prompt: '新单份提示词',
+        tagline: '重新生成的推荐语\n两行都写得很顺口'
+      }
+    ])
+    await t.controller.regeneratePrompt(1)
+    const p = t.store.getState().currentProject!
+    expect(p.promptRun).toEqual({ status: 'idle' })
+    expect(p.prompts[0]).toEqual(before[0])
+    expect(p.prompts[2]).toEqual(before[2])
+    expect(p.prompts[1].text).toBe('新单份提示词')
+    expect(p.prompts[1].person).toBe('无人出镜')
+    expect(p.prompts[1].tagline).toBe('重新生成的推荐语\n两行都写得很顺口')
+    expect(p.prompts[1].id).toBe(before[1].id)
+    expect(t.promptCalls).toHaveLength(2)
+    const call = t.promptCalls[1]
+    expect(call.regenerateIndex).toBe(1)
+    expect(call.existingPrompts).toHaveLength(3)
+    expect(call.existingPrompts![0]).toMatchObject({ prompt: before[0].text })
+  })
+
+  it('keeps existing prompts and records failure when single regeneration fails', async () => {
+    const t = setup()
+    await openProject(t.store)
+    await t.controller.generatePrompts()
+    const before = t.store.getState().currentProject!.prompts
+    t.setGeneratePrompts(async () => {
+      throw new Error('单份生成失败')
+    })
+    await t.controller.regeneratePrompt(0)
+    const p = t.store.getState().currentProject!
+    expect(p.prompts).toEqual(before)
+    expect(p.promptRun).toEqual({ status: 'failed', error: '单份生成失败' })
+  })
+})
+
+describe('workspace controller: upload mode group images', () => {
+  it('sets 3 uploaded images as ready tiles with the first three selected', async () => {
+    const t = setup()
+    await openProject(t.store)
+    const assets = [asset('u1'), asset('u2'), asset('u3')]
+    expect(t.controller.setGroupImages(1, assets)).toEqual({})
+    const g = t.store.getState().currentProject!.groups[1]
+    expect(g.status).toBe('ready')
+    expect(g.tiles?.map((x) => [x.index, x.media.id])).toEqual([
+      [0, 'u1'],
+      [1, 'u2'],
+      [2, 'u3']
+    ])
+    expect(g.selected).toEqual([0, 1, 2])
+    expect(g.result).toBeUndefined()
+  })
+
+  it('accepts 4 uploaded images and rejects fewer than 3 or more than 4', async () => {
+    const t = setup()
+    await openProject(t.store)
+    expect(
+      t.controller.setGroupImages(0, [asset('a'), asset('b'), asset('c'), asset('d')])
+    ).toEqual({})
+    expect(t.store.getState().currentProject!.groups[0].tiles).toHaveLength(4)
+    expect(t.controller.setGroupImages(0, [asset('a'), asset('b')]).error).toMatch(/至少/)
+    expect(
+      t.controller.setGroupImages(
+        0,
+        ['a', 'b', 'c', 'd', 'e'].map((id) => asset(id))
+      ).error
+    ).toMatch(/最多/)
+  })
+})
+
+describe('workspace controller: upload mode group tagline', () => {
+  it('updates the group tagline and marks an existing gif stale', async () => {
+    const t = setup()
+    await openProject(t.store)
+    const file = asset('gif-1', 'exports/gif-1.gif')
+    t.store.getState().updateState((p) => ({
+      ...p,
+      mode: 'upload',
+      gif: { ...p.gif, status: 'ready', file, stale: false }
+    }))
+    t.controller.updateGroupTagline(2, '第一行八个字呀呀\n第二行八个字呀呀')
+    const p = t.store.getState().currentProject!
+    expect(p.groups[2].tagline).toBe('第一行八个字呀呀\n第二行八个字呀呀')
+    expect(p.gif.stale).toBe(true)
+    expect(p.groups[0].tagline).toBeUndefined()
   })
 })

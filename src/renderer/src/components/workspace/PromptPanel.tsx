@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Sparkles, Square, Type, Wand2 } from 'lucide-react'
+import { RefreshCw, Sparkles, Square, Type, Wand2 } from 'lucide-react'
 import type { ProjectState, PromptDraft } from '@shared/contracts'
 import { resolveProviderId } from '../../lib/provider-resolution'
 import {
@@ -20,6 +20,7 @@ export type PromptPanelProps = {
   onImageProviderChange: (providerId: string) => void
   onExtraInstructionChange: (value: string) => void
   onGeneratePrompts: () => void
+  onRegeneratePrompt: (index: 0 | 1 | 2) => void
   onCancelPrompts: () => void
   onPromptChange: (
     index: number,
@@ -34,6 +35,7 @@ export function PromptPanel({
   onImageProviderChange,
   onExtraInstructionChange,
   onGeneratePrompts,
+  onRegeneratePrompt,
   onCancelPrompts,
   onPromptChange
 }: PromptPanelProps): React.JSX.Element {
@@ -52,7 +54,10 @@ export function PromptPanel({
   const imageValue = resolveProviderId('image', state.settings.imageProviderId, settings) ?? ''
 
   const generating = state.promptRun.status === 'generating'
+  const regeneratingIndex = generating ? state.promptRun.index : undefined
   const hasRefs = state.productRefs.length > 0
+  const canRegenerateOne =
+    !generating && !disabled && hasRefs && textProviders.length > 0 && Boolean(textValue)
 
   const blockReason = !textProviders.length
     ? '请先在设置中配置文本模型'
@@ -65,7 +70,7 @@ export function PromptPanel({
       <SectionHeading
         step="1"
         title="提示词"
-        description="用文本模型一次生成 3 份场景与人物互不相同的四宫格买家秀提示词，每份各带 1 条两行推荐语，均可直接编辑。"
+        description="用文本模型一次生成 3 份四宫格买家秀提示词：每份随机分配 4 个互不重复的拍照角度，场景与人物（有人/无人）各不相同，每份各带 1 条两行推荐语，均可直接编辑或单独重新生成。"
         actions={
           generating ? (
             <Button
@@ -163,7 +168,9 @@ export function PromptPanel({
               className="h-3.5 w-3.5 animate-pulse text-[var(--wb-primary)]"
               aria-hidden="true"
             />
-            正在生成 3 份提示词与 3 条推荐语，通常需要十几秒…
+            {regeneratingIndex !== undefined
+              ? `正在重新生成提示词 ${regeneratingIndex + 1}，通常需要十几秒…`
+              : '正在生成 3 份提示词与 3 条推荐语，通常需要十几秒…'}
           </p>
         )}
       </div>
@@ -189,9 +196,22 @@ export function PromptPanel({
                     {i + 1}
                   </span>
                   <span className="text-sm font-medium">提示词 {i + 1}</span>
-                  <span className="ml-auto text-[11px] text-[var(--wb-text-faint)]">
-                    → 买家秀组 {i + 1} · 模板 {i + 1}
-                  </span>
+                  <div className="ml-auto flex items-center gap-2">
+                    <span className="text-[11px] text-[var(--wb-text-faint)]">
+                      → 买家秀组 {i + 1} · 模板 {i + 1}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={regeneratingIndex === i}
+                      disabled={!canRegenerateOne}
+                      icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
+                      onClick={() => onRegeneratePrompt(i as 0 | 1 | 2)}
+                      data-testid={`prompt-regenerate-${i + 1}`}
+                    >
+                      重新生成
+                    </Button>
+                  </div>
                 </div>
                 <div className="mb-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input

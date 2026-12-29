@@ -6,6 +6,7 @@ import {
   canOpenCompositor,
   clearRoundState,
   defaultSlotTransforms,
+  effectiveTagline,
   invalidateGif,
   moveSelectedTile,
   nextTileSelection,
@@ -77,10 +78,14 @@ export type WorkspaceControllerOptions = {
 
 export type WorkspaceController = {
   generatePrompts(): Promise<void>
+  /** 只重新生成某一份提示词（保留其余两份，并避开已有场景/人物/角度/推荐语） */
+  regeneratePrompt(index: 0 | 1 | 2): Promise<void>
   cancelPrompts(): Promise<void>
   generateImages(): Promise<ActionResult>
   cancelImages(): Promise<void>
   retryGroup(index: GroupIndex): Promise<ActionResult>
+  /** 上传模式：把手动选择的 3–4 张图片设为该组图片（默认选中前三张） */
+  setGroupImages(index: GroupIndex, assets: MediaAsset[]): ActionResult
   retrySplit(index: GroupIndex): Promise<void>
   toggleTile(groupIndex: number, tileIndex: number): { ok: boolean; error?: string }
   moveTile(groupIndex: number, from: number, to: number): void
@@ -89,6 +94,8 @@ export type WorkspaceController = {
     index: number,
     patch: Partial<Pick<PromptDraft, 'scene' | 'person' | 'text' | 'tagline'>>
   ): void
+  /** 上传模式：编辑某一组的推荐语（会渲染进该帧文字蒙版，并使已有 GIF 过期） */
+  updateGroupTagline(index: GroupIndex, tagline: string): void
   updateSlotTransform(groupIndex: GroupIndex, slotIndex: 0 | 1 | 2, transform: SlotTransform): void
   setGifFrameDuration(ms: GifFrameDurationMs): void
   setGifOutputLongEdge(px: GifOutputLongEdge): void
@@ -113,11 +120,15 @@ type GifRun = {
  * 校验主进程返回的提示词结果。IPC 数据来自另一个进程，运行时结构可能与类型不一致
  * （例如开发时主进程仍是旧版本）；这里在写入状态前拦截，避免错误进入 store updater 后被静默吞掉。
  */
-function toPromptDrafts(result: unknown): PromptDraftInput[] {
-  if (!Array.isArray(result) || result.length !== 3) {
+function toPromptDrafts(result: unknown, expectedCount = 3): PromptDraftInput[] {
+  const want = expectedCount === 1 ? 1 : 3
+  if (!Array.isArray(result) || result.length < want) {
+    throw new Error(`提示词生成结果格式无效：未返回 ${want} 份提示词`)
+  }
+  if (want === 3 && result.length !== 3) {
     throw new Error('提示词生成结果格式无效：未返回 3 份提示词')
   }
-  return result.map((item, i) => {
+  return result.slice(0, want).map((item, i) => {
     const r = item as Record<string, unknown> | null | undefined
     if (
       !r ||
@@ -168,7 +179,7 @@ function gifContentKey(state: ProjectState): string {
       textMask: t.textMask ?? null
     })),
     // 每帧渲染对应提示词的推荐语；只有推荐语会影响画面，提示词正文不会
-    taglines: [0, 1, 2].map((i) => state.prompts[i]?.tagline ?? ''),
+    taglines: [0, 1, 2].map((i) => effectiveTagline(state, i as 0 | 1 | 2)),
     groups: state.groups.map((g) => ({
       result: g.result?.id ?? null,
       tiles: g.tiles?.map((t) => [t.index, t.media.id]) ?? null,
@@ -320,6 +331,79 @@ export function createWorkspaceController(
     }
   }
 
+  async function regeneratePrompt(index: 0 | 1 | 2): Promise<void> {
+    const project = store.getState().currentProject
+    if (!project || promptRun) return
+    // 还没有完整 3 份提示词时，单份重新生成退化为整批生成
+    if (project.prompts.length !== 3 || !project.prompts[index]) {
+      await generatePrompts()
+      return
+    }
+    const projectId = project.id
+    const fail = (error: string): void => {
+      updateProject(projectId, (p) => ({ ...p, promptRun: { status: 'failed', error } }), true)
+    }
+    const providerId = resolveTextProviderId(project)
+    if (!providerId) {
+      fail('请先在设置中配置文本模型')
+      return
+    }
+    if (project.productRefs.length === 0) {
+      fail('请先导入至少 1 张商品参考图')
+      return
+    }
+
+    const run: RunHandle = { taskId: makeTaskId('prompt'), cancelled: false }
+    promptRun = run
+    updateProject(projectId, (p) => ({ ...p, promptRun: { status: 'generating', index } }), true)
+
+    try {
+      const result = await bridge.providers.generatePrompts({
+        projectId,
+        providerId,
+        taskId: run.taskId,
+        regenerateIndex: index,
+        existingPrompts: project.prompts.map((p) => ({
+          scene: p.scene,
+          person: p.person,
+          prompt: p.text
+        })),
+        ...(project.settings.extraInstruction
+          ? { extraInstruction: project.settings.extraInstruction }
+          : {})
+      })
+      if (run.cancelled || !isActive(projectId)) return
+      const drafts = toPromptDrafts(result, 1)
+      const draft = drafts[0]
+      updateProject(
+        projectId,
+        (p) => {
+          if (p.prompts.length !== 3) return p
+          const prev = p.prompts[index]
+          const prompts = p.prompts.map((pr, i) =>
+            i === index
+              ? {
+                  id: prev?.id ?? `${makeTaskId('prompt')}-${index}`,
+                  index,
+                  scene: draft.scene,
+                  person: draft.person,
+                  text: draft.prompt,
+                  tagline: draft.tagline
+                }
+              : pr
+          )
+          return invalidateGif({ ...p, prompts, promptRun: { status: 'idle' } })
+        },
+        true
+      )
+    } catch (err) {
+      if (run.cancelled || !isActive(projectId)) return
+      fail(ipcErrorMessage(err))
+    } finally {
+      if (promptRun === run) promptRun = null
+    }
+  }
+
   async function cancelPrompts(): Promise<void> {
     const project = store.getState().currentProject
     const run = promptRun
@@ -457,6 +541,37 @@ export function createWorkspaceController(
     return {}
   }
 
+  function setGroupImages(index: GroupIndex, assets: MediaAsset[]): ActionResult {
+    const project = store.getState().currentProject
+    if (!project) return { error: '没有打开的项目' }
+    if (index < 0 || index > 2) return { error: '分组不存在' }
+    if (assets.length < 3) return { error: '每组至少需要上传 3 张图片' }
+    if (assets.length > 4) return { error: '每组最多上传 4 张图片' }
+    const tiles: BuyerShowTile[] = assets.map((media, i) => ({
+      index: i as 0 | 1 | 2 | 3,
+      media
+    }))
+    updateProject(
+      project.id,
+      (p) =>
+        invalidateGif({
+          ...p,
+          groups: replaceGroup(p, index, {
+            ...p.groups[index],
+            status: 'ready',
+            taskId: undefined,
+            error: undefined,
+            result: undefined,
+            tiles,
+            selected: [0, 1, 2],
+            transforms: defaultSlotTransforms()
+          })
+        }),
+      true
+    )
+    return {}
+  }
+
   async function retrySplit(index: GroupIndex): Promise<void> {
     const project = store.getState().currentProject
     if (!project) return
@@ -587,6 +702,19 @@ export function createWorkspaceController(
       // 只有推荐语会渲染进 GIF；仅改场景/人物/正文不影响已有 GIF
       return 'tagline' in clean ? invalidateGif(next) : next
     })
+  }
+
+  function updateGroupTagline(index: GroupIndex, tagline: string): void {
+    const project = store.getState().currentProject
+    if (!project || index < 0 || index > 2) return
+    const value = tagline.slice(0, 200)
+    if ((project.groups[index].tagline ?? '') === value) return
+    updateProject(project.id, (p) =>
+      invalidateGif({
+        ...p,
+        groups: replaceGroup(p, index, { ...p.groups[index], tagline: value })
+      })
+    )
   }
 
   function updateSlotTransform(
@@ -864,14 +992,17 @@ export function createWorkspaceController(
 
   return {
     generatePrompts,
+    regeneratePrompt,
     cancelPrompts,
     generateImages,
     cancelImages,
     retryGroup,
+    setGroupImages,
     retrySplit,
     toggleTile,
     moveTile,
     updatePrompt,
+    updateGroupTagline,
     updateSlotTransform,
     setGifFrameDuration,
     setGifOutputLongEdge,
@@ -901,6 +1032,9 @@ export function createControllerHandle(factory: () => WorkspaceController): Cont
     generatePrompts: async () => {
       await current?.generatePrompts()
     },
+    regeneratePrompt: async (index) => {
+      await current?.regeneratePrompt(index)
+    },
     cancelPrompts: async () => {
       await current?.cancelPrompts()
     },
@@ -910,6 +1044,8 @@ export function createControllerHandle(factory: () => WorkspaceController): Cont
     },
     retryGroup: async (index) =>
       current ? current.retryGroup(index) : { error: '工作区尚未就绪' },
+    setGroupImages: (index, assets) =>
+      current ? current.setGroupImages(index, assets) : { error: '工作区尚未就绪' },
     retrySplit: async (index) => {
       await current?.retrySplit(index)
     },
@@ -920,6 +1056,9 @@ export function createControllerHandle(factory: () => WorkspaceController): Cont
     },
     updatePrompt: (index, patch) => {
       current?.updatePrompt(index, patch)
+    },
+    updateGroupTagline: (index, tagline) => {
+      current?.updateGroupTagline(index, tagline)
     },
     updateSlotTransform: (groupIndex, slotIndex, transform) => {
       current?.updateSlotTransform(groupIndex, slotIndex, transform)

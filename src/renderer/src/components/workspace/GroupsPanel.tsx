@@ -1,3 +1,4 @@
+import { useState, type DragEvent } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -6,15 +7,19 @@ import {
   RefreshCw,
   RotateCcw,
   Scissors,
-  Square
+  Square,
+  Upload
 } from 'lucide-react'
-import type { BuyerShowGroup, GroupStatus, ProjectState } from '@shared/contracts'
+import type { BuyerShowGroup, GroupStatus, MediaAsset, ProjectState } from '@shared/contracts'
+import { getBridge, ipcErrorMessage } from '../../lib/bridge'
 import { mediaUrl } from '../../lib/media'
 import { resolveProviderId } from '../../lib/provider-resolution'
 import { useSettingsStore } from '../../stores/settings-store'
 import { cn } from '../../lib/cn'
 import { Button } from '../ui/Button'
 import { Badge, InlineError, SectionHeading } from '../ui/Field'
+import { toast } from '../ui/Toast'
+import { TaglineEditor } from './TaglineEditor'
 
 export type GroupsPanelProps = {
   state: ProjectState
@@ -23,6 +28,8 @@ export type GroupsPanelProps = {
   onGenerateImages: () => void
   onCancelImages: () => void
   onRetryGroup: (index: 0 | 1 | 2) => void
+  onSetGroupImages: (index: 0 | 1 | 2, assets: MediaAsset[]) => { error?: string }
+  onGroupTaglineChange: (index: 0 | 1 | 2, tagline: string) => void
   onRetrySplit: (index: 0 | 1 | 2) => void
   onToggleTile: (groupIndex: 0 | 1 | 2, tileIndex: number) => void
   onMoveTile: (groupIndex: 0 | 1 | 2, from: number, to: number) => void
@@ -44,23 +51,55 @@ function GroupCard({
   group,
   projectId,
   canRetry,
+  uploadMode,
+  uploading,
   onRetryGroup,
   onRetrySplit,
   onToggleTile,
-  onMoveTile
+  onMoveTile,
+  onPickImages,
+  onDropFiles,
+  onTaglineChange
 }: {
   group: BuyerShowGroup
   projectId: string
   canRetry: boolean
+  uploadMode: boolean
+  uploading: boolean
   onRetryGroup: () => void
   onRetrySplit: () => void
   onToggleTile: (tileIndex: number) => void
   onMoveTile: (from: number, to: number) => void
+  onPickImages: () => void
+  onDropFiles: (paths: string[]) => void
+  onTaglineChange: (value: string) => void
 }): React.JSX.Element {
+  const [dragOver, setDragOver] = useState(false)
   const meta = STATUS_META[group.status]
   const busy = group.status === 'generating' || group.status === 'splitting'
   const tiles = [...(group.tiles ?? [])].sort((a, b) => a.index - b.index)
   const selectedCount = group.selected.length
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>): void => {
+    e.preventDefault()
+    setDragOver(false)
+    const files = Array.from(e.dataTransfer.files ?? [])
+    if (files.length === 0) return
+    const paths: string[] = []
+    for (const f of files) {
+      try {
+        const p = getBridge().assets.getFilePath(f)
+        if (typeof p === 'string' && p.length > 0) paths.push(p)
+      } catch {
+        // 忽略无法读取路径的文件
+      }
+    }
+    if (paths.length === 0) {
+      toast('warning', '无法读取拖入文件的路径，请点击「选择图片」按钮选择文件')
+      return
+    }
+    onDropFiles(paths)
+  }
 
   return (
     <article
@@ -79,7 +118,19 @@ function GroupCard({
         </Badge>
         <span className="text-[11px] text-[var(--wb-text-faint)]">对应模板 {group.index + 1}</span>
         <div className="ml-auto flex items-center gap-1.5">
-          {(group.status === 'failed' || group.status === 'interrupted') && (
+          {!uploadMode && group.status === 'ready' && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!canRetry || busy}
+              icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
+              onClick={onRetryGroup}
+              data-testid={`group-regenerate-${group.index + 1}`}
+            >
+              重新生成
+            </Button>
+          )}
+          {!uploadMode && (group.status === 'failed' || group.status === 'interrupted') && (
             <Button
               size="sm"
               variant="secondary"
@@ -90,7 +141,7 @@ function GroupCard({
               重试本组
             </Button>
           )}
-          {group.status === 'failed' && group.result && (
+          {!uploadMode && group.status === 'failed' && group.result && (
             <Button
               size="sm"
               variant="secondary"
@@ -132,13 +183,49 @@ function GroupCard({
         </p>
       )}
 
-      {tiles.length === 0 && !busy && !group.result && (
+      {uploadMode && (
+        <div
+          onDragOver={(e) => {
+            if (Array.from(e.dataTransfer.types ?? []).includes('Files')) {
+              e.preventDefault()
+              setDragOver(true)
+            }
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={handleDrop}
+          data-testid={`group-upload-zone-${group.index + 1}`}
+          className={
+            dragOver
+              ? 'mb-3 flex flex-col items-center gap-1.5 rounded-lg border-2 border-dashed border-[var(--wb-primary)] bg-[var(--wb-primary-soft)] px-3 py-3 text-center'
+              : 'mb-3 flex flex-col items-center gap-1.5 rounded-lg border-2 border-dashed border-[var(--wb-border-strong)] px-3 py-3 text-center'
+          }
+        >
+          <Upload className="h-4 w-4 text-[var(--wb-text-muted)]" aria-hidden="true" />
+          <p className="text-xs text-[var(--wb-text-muted)]">
+            {tiles.length > 0
+              ? '把本组图片拖到这里可替换现有图片（3–4 张）'
+              : '把本组 3–4 张图片拖到这里'}
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={uploading}
+            disabled={uploading}
+            onClick={onPickImages}
+            data-testid={`group-upload-pick-${group.index + 1}`}
+          >
+            选择图片
+          </Button>
+        </div>
+      )}
+
+      {!uploadMode && tiles.length === 0 && !busy && !group.result && (
         <p className="rounded-lg border border-dashed border-[var(--wb-border-strong)] px-3 py-4 text-center text-xs text-[var(--wb-text-muted)]">
           点击上方「一键生成图片」，3 组会同时各生成 1 张 2×2 四宫格并自动切成 4 张。
         </p>
       )}
 
-      {group.result && (
+      {!uploadMode && group.result && (
         <details className="mb-3 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface-2)]/50">
           <summary className="cursor-pointer select-none px-2.5 py-1.5 text-xs font-medium text-[var(--wb-text-muted)]">
             四宫格原图（{group.result.width}×{group.result.height}）
@@ -250,6 +337,28 @@ function GroupCard({
           </ol>
         </>
       )}
+
+      {uploadMode && (
+        <div className="mt-3 border-t border-[var(--wb-border)] pt-2.5">
+          <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <label htmlFor={`group-tagline-${group.index + 1}`} className="text-xs font-medium">
+              推荐语 {group.index + 1}
+            </label>
+            <span className="text-[11px] text-[var(--wb-text-faint)]">
+              显示在模板 {group.index + 1}（第 {group.index + 1} 帧）的文字蒙版区域 · 两行 · 每行
+              8–12 字 · 共 16–24 字
+            </span>
+          </div>
+          <TaglineEditor
+            id={`group-tagline-${group.index + 1}`}
+            testIdPrefix={`group-tagline-${group.index + 1}`}
+            ariaLabel={`组 ${group.index + 1} 推荐语`}
+            value={group.tagline ?? ''}
+            onChange={onTaglineChange}
+            disabled={uploading}
+          />
+        </div>
+      )}
     </article>
   )
 }
@@ -261,11 +370,51 @@ export function GroupsPanel({
   onGenerateImages,
   onCancelImages,
   onRetryGroup,
+  onSetGroupImages,
+  onGroupTaglineChange,
   onRetrySplit,
   onToggleTile,
   onMoveTile
 }: GroupsPanelProps): React.JSX.Element {
+  const uploadMode = state.mode === 'upload'
+  const [importingIndex, setImportingIndex] = useState<0 | 1 | 2 | null>(null)
+  const [uploadError, setUploadError] = useState<string>()
   const running = state.groups.some((g) => g.status === 'generating' || g.status === 'splitting')
+
+  const runImport = async (
+    index: 0 | 1 | 2,
+    source: 'dialog' | 'drop',
+    paths?: string[]
+  ): Promise<void> => {
+    setImportingIndex(index)
+    setUploadError(undefined)
+    try {
+      const res = await getBridge().assets.importImages(state.id, 'group', source, paths)
+      if (res.errors.length > 0) {
+        const msg = res.errors
+          .map((e) => `${e.path.split(/[\\/]/).pop() ?? e.path}：${e.error}`)
+          .join('；')
+        setUploadError(msg)
+        toast('error', msg)
+      }
+      const assets = res.imported.map((it) => it.asset)
+      if (assets.length > 0) {
+        const result = onSetGroupImages(index, assets)
+        if (result.error) {
+          setUploadError(result.error)
+          toast('warning', result.error)
+        } else {
+          toast('success', `已为组 ${index + 1} 上传 ${assets.length} 张图片`)
+        }
+      }
+    } catch (err) {
+      const msg = ipcErrorMessage(err)
+      setUploadError(msg)
+      toast('error', msg)
+    } finally {
+      setImportingIndex(null)
+    }
+  }
   const promptsReady =
     state.prompts.length === 3 && state.prompts.every((p) => p.text.trim().length > 0)
   const hasRefs = state.productRefs.length > 0
@@ -282,16 +431,20 @@ export function GroupsPanel({
         ? '请先在设置中配置图片模型'
         : undefined
 
-  const canRetry = !blockReason && !disabled && !running
+  const canRetry = !uploadMode && !blockReason && !disabled && !running
 
   return (
     <section aria-label="生成图片与选图" data-testid="groups-panel">
       <SectionHeading
         step="2"
-        title="生成图片与选图"
-        description="3 份提示词并发生成 3 张 2×2 四宫格，各切成 4 张；每组选 3 张，选中顺序即槽位 1→3。"
+        title={uploadMode ? '上传图片与选图' : '生成图片与选图'}
+        description={
+          uploadMode
+            ? '上传模式：为每一组拖入或选择 3–4 张图片，每组选出 3 张，选中顺序即槽位 1→3。'
+            : '3 份提示词并发生成 3 张 2×2 四宫格，各切成 4 张；每组选 3 张，选中顺序即槽位 1→3。'
+        }
         actions={
-          running ? (
+          uploadMode ? undefined : running ? (
             <Button
               variant="secondary"
               icon={<Square className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -312,11 +465,20 @@ export function GroupsPanel({
         }
       />
 
-      {(blockReason || selectionError) && (
+      {(blockReason || selectionError || uploadError) && (
         <div className="mb-3 flex flex-col gap-1">
-          {blockReason && !running && (
+          {!uploadMode && blockReason && !running && (
             <p className="text-xs text-[var(--wb-warning)]" data-testid="groups-block-reason">
               {blockReason}
+            </p>
+          )}
+          {uploadError && (
+            <p
+              role="alert"
+              className="rounded-md bg-[var(--wb-danger-soft)] px-2.5 py-1.5 text-xs text-[var(--wb-danger)]"
+              data-testid="upload-error"
+            >
+              {uploadError}
             </p>
           )}
           {selectionError && (
@@ -338,10 +500,15 @@ export function GroupsPanel({
             group={g}
             projectId={state.id}
             canRetry={canRetry}
+            uploadMode={uploadMode}
+            uploading={importingIndex === g.index}
             onRetryGroup={() => onRetryGroup(g.index)}
             onRetrySplit={() => onRetrySplit(g.index)}
             onToggleTile={(tileIndex) => onToggleTile(g.index, tileIndex)}
             onMoveTile={(from, to) => onMoveTile(g.index, from, to)}
+            onPickImages={() => void runImport(g.index, 'dialog')}
+            onDropFiles={(paths) => void runImport(g.index, 'drop', paths)}
+            onTaglineChange={(value) => onGroupTaglineChange(g.index, value)}
           />
         ))}
       </div>

@@ -8,6 +8,7 @@ import {
   clearRoundState,
   createDefaultProjectState,
   createDefaultTextMask,
+  effectiveTagline,
   invalidateGif,
   isValidMask,
   markInterruptedTasks,
@@ -483,8 +484,19 @@ describe('canOpenCompositor', () => {
     expect(canOpenCompositor(s).ok).toBe(false)
 
     s = makeReadyState()
-    s.groups[0] = { ...s.groups[0], tiles: s.groups[0].tiles!.slice(0, 3) }
+    s.groups[0] = { ...s.groups[0], tiles: s.groups[0].tiles!.slice(0, 2) }
     expect(canOpenCompositor(s).ok).toBe(false)
+
+    // 上传模式允许每组只有 3 张图片（默认选中前三张）
+    s = makeReadyState()
+    s.mode = 'upload'
+    s.groups[0] = {
+      ...s.groups[0],
+      result: undefined,
+      tiles: s.groups[0].tiles!.slice(0, 3),
+      selected: [0, 1, 2]
+    }
+    expect(canOpenCompositor(s)).toEqual({ ok: true })
 
     s = makeReadyState()
     s.groups[1] = { ...s.groups[1], selected: [0, 1] }
@@ -684,5 +696,83 @@ describe('gif history & clear round', () => {
     // 原状态不被修改
     expect(s.productRefs).toHaveLength(1)
     expect(s.gif.status).toBe('ready')
+  })
+})
+
+describe('parsePromptResponse single regeneration', () => {
+  const valid = {
+    prompts: [
+      {
+        scene: '客厅',
+        person: '女生',
+        prompt: '提示词一',
+        tagline: '原木风客厅实拍图\n这款沙发坐着太舒服'
+      },
+      {
+        scene: '卧室',
+        person: '男生',
+        prompt: '提示词二',
+        tagline: '卧室暖光氛围感拉满\n面料柔软亲肤又耐看'
+      },
+      {
+        scene: '阳台',
+        person: '奶奶',
+        prompt: '提示词三',
+        tagline: '阳台晒太阳太惬意了\n配色百搭怎么摆都好看'
+      }
+    ]
+  }
+
+  it('accepts one or many prompts when only one is requested and returns the first', () => {
+    const one = parsePromptResponse(JSON.stringify({ prompts: valid.prompts.slice(0, 1) }), 1)
+    expect(one).toHaveLength(1)
+    expect(one[0].prompt).toBe('提示词一')
+    const many = parsePromptResponse(JSON.stringify(valid), 1)
+    expect(many).toHaveLength(1)
+    expect(many[0].prompt).toBe('提示词一')
+  })
+
+  it('keeps promptRun.index through normalization and drops invalid values', () => {
+    const state = createDefaultProjectState('p', 'p1')
+    const withIndex = normalizeProjectState({
+      ...state,
+      promptRun: { status: 'generating', index: 1 }
+    })
+    expect(withIndex.promptRun).toEqual({ status: 'generating', index: 1 })
+    const bad = normalizeProjectState({
+      ...state,
+      promptRun: { status: 'generating', index: 9 }
+    })
+    expect(bad.promptRun).toEqual({ status: 'generating' })
+  })
+})
+
+describe('workspace mode', () => {
+  it('defaults to ai mode, restores upload mode, and keeps mode after clearing a round', () => {
+    const base = createDefaultProjectState('模板', 'p1', '2026-01-01T00:00:00.000Z')
+    expect(base.mode).toBe('ai')
+    expect(normalizeProjectState({ ...base, mode: 'upload' }).mode).toBe('upload')
+    expect(normalizeProjectState({ ...base, mode: 'weird' }).mode).toBe('ai')
+    expect(clearRoundState({ ...base, mode: 'upload' }).mode).toBe('upload')
+  })
+})
+
+describe('upload mode group tagline', () => {
+  it('stores and normalizes per-group tagline, and effectiveTagline switches by mode', () => {
+    const base = createDefaultProjectState('模板', 'p1')
+    base.prompts = [0, 1, 2].map((i) => ({
+      id: `pr${i}`,
+      index: i as 0 | 1 | 2,
+      scene: '',
+      person: '',
+      text: '',
+      tagline: `AI 推荐语 ${i + 1}\n第二行八个字呀呀`
+    }))
+    base.groups[1].tagline = '上传推荐语第一行\n上传推荐语第二行'
+    expect(effectiveTagline(base, 1)).toBe('AI 推荐语 2\n第二行八个字呀呀')
+    const upload = normalizeProjectState({ ...base, mode: 'upload' })
+    expect(upload.groups[1].tagline).toBe('上传推荐语第一行\n上传推荐语第二行')
+    expect(effectiveTagline(upload, 1)).toBe('上传推荐语第一行\n上传推荐语第二行')
+    expect(effectiveTagline(upload, 0)).toBe('')
   })
 })

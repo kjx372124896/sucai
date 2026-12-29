@@ -68,6 +68,8 @@ export type BuyerShowTile = { index: 0 | 1 | 2 | 3; media: MediaAsset }
 export type BuyerShowGroup = {
   index: 0 | 1 | 2
   status: GroupStatus
+  /** 上传模式下手动编辑的推荐语（AI 模式使用 prompts[i].tagline） */
+  tagline?: string
   taskId?: string
   error?: string
   /** 未切分的 2×2 四宫格原图 */
@@ -116,7 +118,12 @@ export type GifHistoryEntry = {
   outputLongEdge: GifOutputLongEdge
 }
 
-export type PromptRunState = { status: 'idle' | 'generating' | 'failed'; error?: string }
+export type PromptRunState = {
+  status: 'idle' | 'generating' | 'failed'
+  error?: string
+  /** 正在单独重新生成的提示词序号（0–2）；整批生成时缺省 */
+  index?: 0 | 1 | 2
+}
 
 export type ProjectSettings = {
   textProviderId?: string
@@ -124,9 +131,13 @@ export type ProjectSettings = {
   extraInstruction?: string
 }
 
+/** 工作模式：ai = 提示词 + AI 出图；upload = 手动为每组拖入图片 */
+export type WorkspaceMode = 'ai' | 'upload'
+
 export type ProjectState = {
   schemaVersion: 1
   id: string
+  mode: WorkspaceMode
   name: string
   createdAt: string
   updatedAt: string
@@ -276,6 +287,7 @@ export function createDefaultProjectState(
   return {
     schemaVersion: 1,
     id,
+    mode: 'ai',
     name,
     createdAt: now,
     updatedAt: now,
@@ -382,6 +394,9 @@ function normalizeGroup(raw: unknown, index: 0 | 1 | 2): BuyerShowGroup {
     status,
     selected: [],
     transforms: defaultSlotTransforms()
+  }
+  if (typeof r.tagline === 'string' && r.tagline.length > 0) {
+    group.tagline = r.tagline.slice(0, 200)
   }
   const taskId = optString(r.taskId)
   if (taskId) group.taskId = taskId
@@ -531,10 +546,14 @@ export function normalizeProjectState(raw: unknown): ProjectState {
   const promptRun: PromptRunState = { status: promptRunStatus }
   const promptRunError = optString(promptRunRaw.error)
   if (promptRunError) promptRun.error = promptRunError
+  if (promptRunRaw.index === 0 || promptRunRaw.index === 1 || promptRunRaw.index === 2) {
+    promptRun.index = promptRunRaw.index
+  }
 
   return {
     ...base,
     schemaVersion: 1,
+    mode: r.mode === 'upload' ? 'upload' : 'ai',
     updatedAt: typeof r.updatedAt === 'string' && r.updatedAt ? r.updatedAt : now,
     productRefs: normalizeProductRefs(r.productRefs),
     templates: templates as [TemplateSlot, TemplateSlot, TemplateSlot],
@@ -604,6 +623,15 @@ export function normalizeTagline(raw: string): string | null {
   return stats.valid ? lines.join('\n') : null
 }
 
+/** 当前模式下第 index 组/模板实际渲染的推荐语：上传模式取组上的 tagline，AI 模式取提示词的 tagline。 */
+export function effectiveTagline(
+  state: Pick<ProjectState, 'mode' | 'prompts' | 'groups'>,
+  index: 0 | 1 | 2
+): string {
+  if (state.mode === 'upload') return state.groups[index]?.tagline ?? ''
+  return state.prompts[index]?.tagline ?? ''
+}
+
 /* ------------------------------------------------------------------ */
 /* 提示词响应解析                                                         */
 /* ------------------------------------------------------------------ */
@@ -635,7 +663,7 @@ const promptItemSchema = z.object({
 })
 
 const promptResponseSchema = z.object({
-  prompts: z.array(promptItemSchema).length(3, '必须恰好返回 3 份提示词')
+  prompts: z.array(promptItemSchema).min(1, '未返回任何提示词')
 })
 
 function stripCodeFence(text: string): string {
@@ -649,7 +677,7 @@ function stripCodeFence(text: string): string {
  * 每份提示词各带一条推荐语，需能规范化为两行、每行 8–12 个字（共 16–24 个字）；
  * 失败抛出「提示词生成结果格式无效：…」。
  */
-export function parsePromptResponse(raw: string): PromptDraftInput[] {
+export function parsePromptResponse(raw: string, expectedCount: number = 3): PromptDraftInput[] {
   const trimmed = raw.trim()
   if (!trimmed) throw new Error('提示词生成结果格式无效：模型返回内容为空')
   const body = stripCodeFence(trimmed)
@@ -670,7 +698,13 @@ export function parsePromptResponse(raw: string): PromptDraftInput[] {
       .join('；')
     throw new Error(`提示词生成结果格式无效：${detail || '结构不符合要求'}`)
   }
-  return parsed.data.prompts.map((p, i) => {
+  const want = expectedCount === 1 ? 1 : 3
+  if (want === 3 && parsed.data.prompts.length !== 3) {
+    throw new Error('提示词生成结果格式无效：必须恰好返回 3 份提示词')
+  }
+  // 单份重新生成时模型偶尔仍返回多份：只取第一份，避免无谓失败
+  const items = parsed.data.prompts.slice(0, want)
+  return items.map((p, i) => {
     const tagline = normalizeTagline(p.tagline)
     if (!tagline) {
       throw new Error(`提示词生成结果格式无效：prompts.${i}.tagline: ${TAGLINE_FORMAT_ERROR}`)
@@ -747,7 +781,10 @@ export function canOpenCompositor(state: ProjectState): { ok: boolean; reason?: 
   for (let i = 0; i < 3; i++) {
     const g = state.groups[i]
     if (g.status !== 'ready') return { ok: false, reason: `第 ${i + 1} 组图片尚未就绪` }
-    if (!g.tiles || g.tiles.length !== 4) return { ok: false, reason: `第 ${i + 1} 组切图不完整` }
+    // AI 模式切图固定 4 张；上传模式允许手动上传 3–4 张
+    if (!g.tiles || g.tiles.length < 3 || g.tiles.length > 4) {
+      return { ok: false, reason: `第 ${i + 1} 组图片不完整（需要 3–4 张）` }
+    }
     const tileIndices = new Set(g.tiles.map((t) => t.index))
     if (
       g.selected.length !== SELECTED_TILE_COUNT ||
@@ -845,6 +882,7 @@ export function clearRoundState(
   return {
     ...state,
     updatedAt: now,
+    mode: state.mode,
     productRefs: [],
     prompts: [],
     promptRun: { status: 'idle' },

@@ -13,10 +13,18 @@ import {
   type SaveBytesInput,
   type SettingsSaveInput
 } from '@shared/ipc-contract'
-import { PROMPT_SYSTEM_INSTRUCTION, buildPromptUserText } from '@shared/schemas'
+import {
+  buildPromptSystemInstruction,
+  buildPromptUserText,
+  createPromptPlans,
+  detectUsedPromptAngles,
+  detectUsedPromptScenes,
+  promptHasPerson
+} from '@shared/schemas'
 import { extForImageMime } from '../providers/http'
 import type { ProviderRegistry } from '../providers/registry'
 import type { SettingsStore } from '../settings-store'
+import type { DialogPathStore } from '../dialog-paths'
 import type { AssetStore } from '../storage/asset-store'
 import { resolveWithinRoot } from '../storage/media-path'
 import type { ProjectStore } from '../storage/project-store'
@@ -27,6 +35,7 @@ export type IpcContext = {
   getWindow: () => BrowserWindow | null
   projectStore: ProjectStore
   assetStore: AssetStore
+  dialogPaths: DialogPathStore
   templateLibrary: TemplateLibrary
   settingsStore: SettingsStore
   registry: ProviderRegistry
@@ -98,9 +107,17 @@ export function registerIpc(ctx: IpcContext): void {
   >(IPC.assetsImportImages, async (input) => {
     let paths: string[]
     if (input.source === 'dialog') {
+      const lastDir = await ctx.dialogPaths.getLastDir(input.role)
+      const title =
+        input.role === 'product'
+          ? '导入商品参考图'
+          : input.role === 'template'
+            ? '选择模板图'
+            : '选择本组图片'
       const options: Electron.OpenDialogOptions = {
-        title: input.role === 'product' ? '导入商品参考图' : '选择模板图',
-        properties: input.role === 'product' ? ['openFile', 'multiSelections'] : ['openFile'],
+        title,
+        ...(lastDir ? { defaultPath: lastDir } : {}),
+        properties: input.role === 'template' ? ['openFile'] : ['openFile', 'multiSelections'],
         filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
       }
       const win = ctx.getWindow() ?? BrowserWindow.getFocusedWindow()
@@ -109,6 +126,8 @@ export function registerIpc(ctx: IpcContext): void {
         : await dialog.showOpenDialog(options)
       if (result.canceled) return { imported: [], errors: [] }
       paths = result.filePaths
+      const first = paths[0]
+      if (first) await ctx.dialogPaths.rememberFile(input.role, first)
     } else {
       paths = input.paths ?? []
     }
@@ -194,15 +213,28 @@ export function registerIpc(ctx: IpcContext): void {
       names.push(ref.name)
     }
     const extraInstruction = input.extraInstruction ?? project.settings.extraInstruction
+    const regenerate = input.regenerateIndex !== undefined
+    const existing = regenerate ? (input.existingPrompts ?? []) : []
+    const count = regenerate ? 1 : 3
+    const plans = createPromptPlans({
+      count,
+      avoidAngles: regenerate ? detectUsedPromptAngles(existing.map((p) => p.prompt)) : [],
+      avoidScenes: regenerate ? detectUsedPromptScenes(existing.map((p) => p.scene)) : [],
+      avoidHasPerson: regenerate ? existing.map((p) => promptHasPerson(p.person)) : []
+    })
     const genInput = {
-      promptSystem: PROMPT_SYSTEM_INSTRUCTION,
+      promptSystem: buildPromptSystemInstruction(count),
       userText: buildPromptUserText({
         imageCount: project.productRefs.length,
         imageNames: names,
-        extraInstruction
+        extraInstruction,
+        plans,
+        regenerate,
+        avoidPrompts: regenerate ? existing : undefined
       }),
       extraInstruction,
-      productImages
+      productImages,
+      expectedCount: count
     }
     const run = (signal: AbortSignal) => provider.generatePrompts(genInput, signal)
     try {

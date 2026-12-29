@@ -173,3 +173,22 @@ describe('workspace steps: auto advance', () => {
     expect(advanceStep(stepSnapshot(s), withPrompts(base()), 1)).toBe(1)
   })
 })
+
+describe('workspace steps: upload mode', () => {
+  it('skips the prompt step and opens on upload/select step', () => {
+    const s = base()
+    s.mode = 'upload'
+    expect(initialWorkspaceStep(s)).toBe(2)
+    expect(initialWorkspaceStep(withGroups(s))).toBe(3)
+  })
+
+  it('does not auto-advance from prompt generation in upload mode', () => {
+    const running = withPrompts(base())
+    running.mode = 'upload'
+    running.promptRun = { status: 'generating' }
+    const done = withPrompts(base())
+    done.mode = 'upload'
+    done.promptRun = { status: 'idle' }
+    expect(advanceStep(stepSnapshot(running), done, 1)).toBe(1)
+  })
+})

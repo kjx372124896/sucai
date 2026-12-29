@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  PROMPT_ANGLE_POOL,
   PROMPT_SYSTEM_INSTRUCTION,
+  buildPromptSystemInstruction,
   buildPromptUserText,
+  createPromptPlans,
+  detectUsedPromptAngles,
+  detectUsedPromptScenes,
   isSquareSize,
+  promptHasPerson,
   promptJsonSchema,
   zodSchemas
 } from './schemas'
@@ -155,5 +161,75 @@ describe('prompt instructions', () => {
     expect(text).toMatch(/3 条/)
     expect(text).toMatch(/8–12/)
     expect(text).toMatch(/16–24/)
+  })
+})
+
+describe('random prompt plans', () => {
+  it('assigns 12 distinct camera angles and mixes person presence across 3 prompts', () => {
+    const plans = createPromptPlans({ count: 3, rng: () => 0.42 })
+    expect(plans).toHaveLength(3)
+    const angles = plans.flatMap((p) => p.angles)
+    expect(angles).toHaveLength(12)
+    expect(new Set(angles).size).toBe(12)
+    expect(new Set(plans.map((p) => p.scene)).size).toBe(3)
+    const hasPerson = plans.filter((p) => p.hasPerson)
+    expect(hasPerson.length).toBeGreaterThanOrEqual(1)
+    expect(hasPerson.length).toBeLessThanOrEqual(2)
+    for (const p of plans) {
+      expect(p.angles.every((a) => PROMPT_ANGLE_POOL.includes(a as never))).toBe(true)
+      if (p.hasPerson) expect(p.person.length).toBeGreaterThan(0)
+      else expect(p.person).toBe('')
+    }
+  })
+
+  it('avoids used angles/scenes and balances person presence for single regeneration', () => {
+    const first = createPromptPlans({ count: 3, rng: () => 0.1 })
+    const usedAngles = first.flatMap((p) => p.angles)
+    const usedScenes = first.map((p) => p.scene)
+    const next = createPromptPlans({
+      count: 1,
+      avoidAngles: usedAngles,
+      avoidScenes: ['客厅', '卧室'],
+      avoidHasPerson: [true, true],
+      rng: () => 0.7
+    })
+    expect(next).toHaveLength(1)
+    expect(next[0].angles.every((a) => !usedAngles.includes(a))).toBe(true)
+    expect(next[0].scene).not.toContain('客厅')
+    expect(next[0].scene).not.toContain('卧室')
+    expect(next[0].hasPerson).toBe(false)
+    expect(usedScenes.length).toBe(3)
+  })
+
+  it('detects used angles/scenes and writes fixed constraints into the user message', () => {
+    const plans = createPromptPlans({ count: 3, rng: () => 0.3 })
+    const angles = plans.flatMap((p) => p.angles)
+    const text = buildPromptUserText({
+      imageCount: 1,
+      imageNames: ['a.png'],
+      plans,
+      avoidPrompts: [{ scene: '客厅', person: '无人出镜', prompt: '已有提示词内容' }]
+    })
+    for (const angle of angles) expect(text).toContain(angle)
+    expect(text).toContain('四个拍照角度')
+    expect(text).toMatch(/必须无人出镜/)
+    expect(text).toContain('已有提示词内容')
+    expect(detectUsedPromptAngles([`四格分别为${angles.slice(0, 4).join('、')}`])).toEqual(
+      expect.arrayContaining(angles.slice(0, 4))
+    )
+    expect(detectUsedPromptScenes(['明亮的客厅'])).toContain('客厅')
+    expect(promptHasPerson('无人出镜')).toBe(false)
+    expect(promptHasPerson('')).toBe(false)
+    expect(promptHasPerson('25岁左右女性')).toBe(true)
+  })
+
+  it('builds a 1-prompt system instruction for single regeneration', () => {
+    const single = buildPromptSystemInstruction(1)
+    expect(single).toMatch(/恰好 1 份/)
+    expect(single).toMatch(/minItems":1/)
+    const parsed = JSON.parse(single.slice(single.lastIndexOf('{"prompts"'))) as {
+      prompts: unknown[]
+    }
+    expect(parsed.prompts).toHaveLength(1)
   })
 })

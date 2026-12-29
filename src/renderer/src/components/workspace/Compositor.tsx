@@ -7,7 +7,12 @@ import {
   type PointerEvent as ReactPointerEvent
 } from 'react'
 import { Minus, Pencil, Plus, RotateCcw } from 'lucide-react'
-import type { ProjectState, SlotTransform, TemplateMask } from '@shared/contracts'
+import {
+  effectiveTagline,
+  type ProjectState,
+  type SlotTransform,
+  type TemplateMask
+} from '@shared/contracts'
 import { maskPixelRect } from '@shared/geometry'
 import {
   drawComposite,
@@ -77,8 +82,8 @@ export function Compositor({
     templateSize.width > 0 ? (displayW * templateSize.height) / templateSize.width : 1
   const transformsKey = resolved.ok ? JSON.stringify(resolved.transforms) : ''
   const textMaskKey = resolved.ok ? JSON.stringify(resolved.textMask) : ''
-  // 每个页签（模板/帧）显示各自提示词的推荐语；推荐语只在第 1 步编辑
-  const tagline = state.prompts[tab]?.tagline ?? ''
+  // 每个页签（模板/帧）显示各自的推荐语：AI 模式来自提示词，上传模式来自该组编辑框
+  const tagline = effectiveTagline(state, tab)
 
   const { aspectError } = useMemo(() => computeAspectState(state), [state])
 

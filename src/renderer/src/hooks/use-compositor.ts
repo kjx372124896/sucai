@@ -101,7 +101,7 @@ export function resolveCompositeTab(
   if (!template.masksConfigured || template.masks.length !== 3) {
     return { ok: false, reason: `模板 ${tabIndex + 1} 尚未配置蒙版` }
   }
-  if (group.status !== 'ready' || !group.tiles || group.tiles.length !== 4) {
+  if (group.status !== 'ready' || !group.tiles || group.tiles.length < 3) {
     return { ok: false, reason: `第 ${tabIndex + 1} 组图片尚未就绪` }
   }
   if (group.selected.length !== 3) {

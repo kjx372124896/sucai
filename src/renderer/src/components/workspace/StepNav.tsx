@@ -20,10 +20,16 @@ export function StepNav({
   step: WorkspaceStep
   onSelect: (step: WorkspaceStep) => void
 }): React.JSX.Element {
+  const uploadMode = state.mode === 'upload'
+  const steps = uploadMode
+    ? STEPS.filter((s) => s.id !== 1).map((s) =>
+        s.id === 2 ? { ...s, title: '上传并选图', hint: '每组拖入 3–4 张 · 选 3 张' } : s
+      )
+    : STEPS
   return (
     <nav aria-label="工作步骤" data-testid="step-nav">
       <ol className="flex items-stretch gap-1.5">
-        {STEPS.map((s) => {
+        {steps.map((s, displayIndex) => {
           const active = s.id === step
           const done = isStepDone(s.id, state)
           const hint =
@@ -53,7 +59,11 @@ export function StepNav({
                         : 'bg-[var(--wb-surface-3)] text-[var(--wb-text-muted)]'
                   )}
                 >
-                  {done && !active ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : s.id}
+                  {done && !active ? (
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    displayIndex + 1
+                  )}
                 </span>
                 <span className="min-w-0">
                   <span

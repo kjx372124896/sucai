@@ -31,9 +31,9 @@ export function isStepDone(step: WorkspaceStep, project: ProjectState): boolean 
   }
 }
 
-/** 打开模板时进入第一个未完成的步骤（步骤 1–3）；历史记录不自动进入，由用户自行点击。 */
+/** 打开模板时进入第一个未完成的步骤（步骤 1–3）；上传模式跳过提示词步骤；历史记录不自动进入。 */
 export function initialWorkspaceStep(project: ProjectState): WorkspaceStep {
-  if (!promptsReady(project)) return 1
+  if (project.mode !== 'upload' && !promptsReady(project)) return 1
   if (!allGroupsDone(project)) return 2
   return 3
 }
@@ -66,6 +66,7 @@ export function advanceStep(
   const next = stepSnapshot(project)
   let target = current
   if (
+    project.mode !== 'upload' &&
     prev.promptStatus === 'generating' &&
     next.promptStatus === 'idle' &&
     promptsReady(project) &&
